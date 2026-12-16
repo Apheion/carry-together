@@ -44,7 +44,9 @@ const params = new URLSearchParams(location.search);
 if (params.get('invite')) { store.set('ct-invite', params.get('invite')); history.replaceState(null, '', location.pathname + location.hash); }
 
 async function loadCircles() {
-  S.circles = await q(sb.from('members').select('circle_id, display_name, role, circles(care_for)').eq('user_id', S.uid));
+  const rows = await q(sb.from('members').select('circle_id, display_name, role, status, circles(care_for)').eq('user_id', S.uid));
+  S.circles = rows.filter(r => r.status === 'active');
+  S.waiting = rows.filter(r => r.status === 'pending');
   const saved = store.get('ct-circle');
   S.circleId = S.circles.find(c => c.circle_id === saved)?.circle_id || S.circles[0]?.circle_id || null;
 }
@@ -52,7 +54,7 @@ async function loadCircles() {
 async function loadData() {
   const c = S.circleId;
   const [members, asks, costs, entries, updates, payments, nudges] = await Promise.all([
-    q(sb.from('members').select('*').eq('circle_id', c).order('joined_at')),
+    q(sb.from('members').select('*').eq('circle_id', c).neq('status', 'removed').order('joined_at')),
     q(sb.from('asks').select('*').eq('circle_id', c).order('created_at', { ascending: false })),
     q(sb.from('costs').select('*').eq('circle_id', c).order('spent_on', { ascending: false })),
     q(sb.from('entries').select('*').eq('circle_id', c).order('entry_date', { ascending: false }).order('created_at', { ascending: false })),
@@ -62,13 +64,15 @@ async function loadData() {
   ]);
   const ids = updates.map(u => u.id);
   const reads = ids.length ? await q(sb.from('update_reads').select('*').in('update_id', ids)) : [];
-  S.d = { members, asks, costs, entries, updates, payments, nudges, reads };
+  const all = await q(sb.from('members').select('user_id, display_name, status').eq('circle_id', c));
+  S.d = { members: members.filter(m => m.status === 'active'), pending: members.filter(m => m.status === 'pending'), all, asks, costs, entries, updates, payments, nudges, reads };
   if (!S.recSel || !members.some(m => m.user_id === S.recSel)) S.recSel = S.uid;
 }
 
 const me = () => S.d.members.find(m => m.user_id === S.uid);
-const nm = id => id === S.uid ? 'You' : (S.d.members.find(m => m.user_id === id)?.display_name || 'Someone');
-const plain = id => S.d.members.find(m => m.user_id === id)?.display_name || 'Someone';
+const isCaregiver = () => me()?.role === 'caregiver';
+const nm = id => id === S.uid ? 'You' : plain(id);
+const plain = id => S.d.all.find(m => m.user_id === id)?.display_name || 'Someone';
 const careFor = () => S.circles.find(c => c.circle_id === S.circleId)?.circles?.care_for || 'Mom';
 const others = () => S.d.members.filter(m => m.user_id !== S.uid);
 
@@ -82,7 +86,7 @@ async function boot() {
     const invite = store.get('ct-invite');
     if (invite) return viewJoin(invite);
     await loadCircles();
-    if (!S.circleId) return viewStart();
+    if (!S.circleId) return S.waiting.length ? viewWaiting() : viewStart();
     await loadData();
     render();
   } catch (e) { fail(e); viewError(); }
@@ -110,6 +114,14 @@ function viewJoin(token) {
     <button class="btn wide">Join</button></form>
     <button class="link" data-a="noinvite">I don't want to join this circle</button></div>`);
   $('#f-join').dataset.token = token;
+}
+
+function viewWaiting() {
+  const w = S.waiting[0];
+  bare(`<div class="center"><div class="brand">Almost in</div>
+    <div class="card done"><div class="t">Waiting for approval</div><div class="m">You asked to join ${esc(w.circles?.care_for || 'your family')}'s circle as ${esc(w.display_name)}. The caregiver who invited you needs to approve you in Carry Together. Nothing is shared with you until then.</div></div>
+    <button class="btn wide" data-a="reload">Check again</button>
+    <button class="link" data-a="signout">Sign out</button></div>`);
 }
 
 function viewStart() {
@@ -146,7 +158,8 @@ const V = {
     const totalH = Object.values(hrs).reduce((a, b) => a + b, 0);
     const seen = u ? d.reads.filter(r => r.update_id === u.id && r.user_id !== u.author).map(r => plain(r.user_id)) : [];
     return `<div class="top"><div class="grow"><div class="eyebrow">Caring for ${esc(careFor())} · ${d.members.map(m => esc(m.display_name)).join(', ')}</div><h1>This week</h1></div><button class="btn" data-a="log">+ Log</button></div>
-    ${d.members.length < 2 ? `<section class="card warm"><div class="t">Invite your siblings</div><div class="m">Carry Together works once your family is in. Send one link by text.</div><button class="btn amb wide" data-a="invite">Get the invite link</button></section>` : ''}
+    ${isCaregiver() ? d.pending.map(p => `<section class="card warm"><div class="t">${esc(p.display_name)} wants to join</div><div class="m">They opened your invite link and signed in as a new member. Only approve people you know.</div><div class="pair"><button class="ghost amb" data-a="decline" data-id="${p.user_id}">Decline</button><button class="btn amb" data-a="approve" data-id="${p.user_id}">Approve</button></div></section>`).join('') : ''}
+    ${d.members.length < 2 && !d.pending.length ? `<section class="card warm"><div class="t">Invite your siblings</div><div class="m">Carry Together works once your family is in. Send one link by text.</div><button class="btn amb wide" data-a="invite">Get the invite link</button></section>` : ''}
     <section class="card"><div class="head"><h2>Needs a hand</h2><a class="link" href="#asks">Ask for help</a></div>
       ${open.length ? open.map(a => `<div class="row"><div class="grow"><div class="t">${esc(a.title)}</div><div class="m">${esc(a.when_text || 'Any time')} · asked by ${esc(nm(a.created_by))}</div></div>${a.created_by === S.uid ? '' : `<button class="ghost" data-a="take" data-id="${a.id}">I'll take it</button>`}</div>`).join(hr) : '<div class="empty">Nothing open right now.</div>'}
     </section>
@@ -280,6 +293,8 @@ const Sheets = {
       ${field('hp', 'PayPal.me', `maxlength="60" placeholder="paypal.me/yourname" value="${esc(h.PayPal || '')}"`)}
       ${field('hc', 'Cash App', `maxlength="40" placeholder="$yourname" value="${esc(h['Cash App'] || '')}"`)}
       <div class="pair">${cancel}<button class="btn">Save</button></div></form>
+      <div class="field"><label>People in this circle</label>
+      <div class="list">${S.d.members.map(p => `<div class="row"><div class="grow"><div class="t">${esc(p.display_name)}${p.user_id === S.uid ? ' (you)' : ''}</div><div class="m">${p.role === 'caregiver' ? 'Caregiver' : 'Sibling'}</div></div>${p.user_id === S.uid ? (isCaregiver() ? '' : `<button class="ghost amb" data-a="askleave">Leave</button>`) : (isCaregiver() ? `<button class="ghost amb" data-a="askremove" data-id="${p.user_id}">Remove</button>` : '')}</div>`).join('')}</div></div>
       <div class="m">Signed in as ${esc(S.session.user.email)}</div>
       ${S.circles.length > 1 ? `<div class="field"><label>Switch circle</label>${S.circles.map(c => `<button class="ghost" data-a="switch" data-id="${c.circle_id}">${esc(c.circles?.care_for || 'Circle')}${c.circle_id === S.circleId ? ' (current)' : ''}</button>`).join('')}</div>` : ''}
       <button class="link" data-a="signout">Sign out</button>`);
@@ -310,6 +325,21 @@ document.addEventListener('click', async e => {
     case 'invite': return Sheets.invite();
     case 'settings': return Sheets.settings();
     case 'sharelink': closeSheet(); return shareText(b.dataset.text);
+    case 'approve':
+    case 'decline':
+      busy(b, true);
+      return act(() => q(sb.rpc('decide_member', { p_circle: S.circleId, p_user: b.dataset.id, p_approve: a === 'approve' })), a === 'approve' ? `${plain(b.dataset.id)} can now see the circle` : 'Declined');
+    case 'askremove':
+      return sheet(`<h2 id="sheet-title">Remove ${esc(plain(b.dataset.id))}?</h2><p style="margin:0" class="m">They lose access right away. What they logged stays in the record, and any ask they'd claimed goes back to open.</p><div class="pair"><button class="ghost" data-a="close">Cancel</button><button class="btn amb" data-a="remove" data-id="${b.dataset.id}">Remove</button></div>`);
+    case 'askleave':
+      return sheet(`<h2 id="sheet-title">Leave this circle?</h2><p style="margin:0" class="m">You lose access right away. What you logged stays in the family's record. To come back, ask the caregiver for help.</p><div class="pair"><button class="ghost" data-a="close">Cancel</button><button class="btn amb" data-a="remove" data-id="${S.uid}">Leave</button></div>`);
+    case 'remove': {
+      const leaving = b.dataset.id === S.uid;
+      closeSheet();
+      try { await q(sb.rpc('remove_member', { p_circle: S.circleId, p_user: b.dataset.id })); } catch (err) { return fail(err); }
+      if (leaving) { store.set('ct-circle', null); return boot(); }
+      return act(async () => {}, 'Removed');
+    }
     case 'take':
       busy(b, true);
       return act(async () => {
@@ -357,7 +387,7 @@ document.addEventListener('submit', async e => {
     }
     if (f.id === 'f-join') {
       const c = await q(sb.rpc('accept_invite', { p_token: f.dataset.token, p_name: $('#jn').value.trim() }));
-      store.set('ct-invite', null); store.set('ct-circle', c);
+      store.set('ct-invite', null); store.set('ct-circle', c); S.uid = null;
       return boot();
     }
     if (f.id === 'f-start') {

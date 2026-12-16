@@ -163,8 +163,8 @@ const V = {
     <section class="card"><div class="head"><h2>Needs a hand</h2><a class="link" href="#asks">Ask for help</a></div>
       ${open.length ? open.map(a => `<div class="row"><div class="grow"><div class="t">${esc(a.title)}</div><div class="m">${esc(a.when_text || 'Any time')} · asked by ${esc(nm(a.created_by))}</div></div>${a.created_by === S.uid ? '' : `<button class="ghost" data-a="take" data-id="${a.id}">I'll take it</button>`}</div>`).join(hr) : '<div class="empty">Nothing open right now.</div>'}
     </section>
-    <section class="card"><div class="head"><h2>Who's carrying what</h2><span class="m">${monthName()}, hours</span></div>
-      ${totalH ? `<div class="bar">${d.members.map((m, i) => `<div style="flex:${hrs[m.user_id] || 0};background:${shades[i % shades.length]}"></div>`).join('')}</div>` : '<div class="m">No time logged yet this month. Tap + Log after a visit.</div>'}
+    <section class="card"><div class="head"><h2>Time with ${esc(careFor())}</h2><span class="m">Hours logged in ${monthName()}</span></div>
+      ${totalH ? `<div class="bar">${d.members.map((m, i) => `<div style="flex:${hrs[m.user_id] || 0};background:${shades[i % shades.length]}"></div>`).join('')}</div>` : '<div class="m">No time logged yet this month. Tap + Log after you help ${esc(careFor())}.</div>'}
       <div class="head" style="font-size:13px">${d.members.map(m => `<span><b>${esc(m.display_name)}</b> ${+(hrs[m.user_id] || 0).toFixed(1)} hrs</span>`).join('')}</div></section>
     <a href="#money" class="card warm" style="text-decoration:none;color:inherit;flex-direction:row;align-items:center"><div class="grow"><div class="m" style="color:var(--amber);font-weight:600">Shared costs</div>
       <div class="t">${mine.length ? mine.map(o => o.from === S.uid ? `You owe ${esc(plain(o.to))} ${usd(o.cents)}` : `${esc(plain(o.from))} owes you ${usd(o.cents)}`).join('<br>') : 'You are all square'}</div>

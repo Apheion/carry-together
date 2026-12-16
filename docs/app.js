@@ -6,6 +6,14 @@ const sb = createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'implicit' }
 });
 
+/* ---------- Android app (Capacitor) ---------- */
+// In the Play Store build the same code runs inside a native shell. These plugins exist only there.
+const CAP = window.Capacitor;
+const NATIVE = !!CAP?.isNativePlatform?.();
+const plugin = n => NATIVE ? CAP.registerPlugin(n) : null;
+const NShare = plugin('Share'), NFiles = plugin('Filesystem'), NApp = plugin('App'), NLaunch = plugin('AppLauncher');
+const PUBLIC_URL = 'https://apheion.github.io/carry-together/';
+
 /* ---------- small helpers ---------- */
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -32,14 +40,17 @@ function offerShare(title, text) {
     <div class="pair"><button class="ghost" data-a="close">Skip</button><button class="btn" data-a="sharelink" data-text="${esc(text)}">Text my siblings</button></div>`);
 }
 async function shareText(text) {
+  if (NATIVE) { try { await NShare.share({ text }); } catch {} return; }
   try { if (navigator.share) { await navigator.share({ text }); return; } } catch (e) { if (e.name === 'AbortError') return; }
   location.href = 'sms:?&body=' + encodeURIComponent(text);
 }
 
 /* ---------- state ---------- */
 const S = { session: null, uid: null, circles: [], circleId: null, d: null, recSel: null, weekly: false };
-const appUrl = () => location.origin + location.pathname;
+// Links sent to siblings always point at the public web app, which works with or without the Android app.
+const appUrl = () => NATIVE ? PUBLIC_URL : location.origin + location.pathname;
 
+const inviteToken = v => { v = String(v || '').trim(); const m = v.match(/[?&]invite=([^&#\s]+)/); return m ? decodeURIComponent(m[1]) : (/^[\w-]{8,}$/.test(v) ? v : null); };
 const params = new URLSearchParams(location.search);
 if (params.get('invite')) { store.set('ct-invite', params.get('invite')); history.replaceState(null, '', location.pathname + location.hash); }
 
@@ -102,8 +113,11 @@ function viewSignIn(sent) {
   bare(`<div class="center">
     <div class="brand">Carry Together</div>
     <p style="margin:0">${invited ? 'You were invited to share the care of a parent with your family. Sign in to join.' : 'Share the care of a parent with your siblings: asks for help, shared costs, updates, and a record of who did what.'}</p>
-    ${sent ? `<div class="card done"><div class="t">Check your email</div><div class="m">We sent a sign-in link to ${esc(sent)}. Open it on this phone. No password needed.</div></div><button class="link" data-a="again">Use a different email</button>` :
-    `<form id="f-signin" class="card"><div class="field"><label for="em">Your email</label><input id="em" type="email" autocomplete="email" required placeholder="you@example.com"></div><button class="btn wide" id="sendlink">Email me a sign-in link</button></form>`}
+    ${sent ? `<div class="card done"><div class="t">Check your email</div><div class="m">We sent a sign-in code to ${esc(sent)}. ${NATIVE ? 'Type it below.' : 'Type it below, or tap the link in the email on this phone.'} No password needed.</div></div>
+    <form id="f-code" class="card" data-email="${esc(sent)}"><div class="field"><label for="oc">Sign-in code</label><input id="oc" inputmode="numeric" autocomplete="one-time-code" required minlength="6" maxlength="8" pattern="[0-9]{6,8}" placeholder="123456"></div><button class="btn wide">Sign in</button></form>
+    <button class="link" data-a="again">Use a different email</button>` :
+    `<form id="f-signin" class="card"><div class="field"><label for="em">Your email</label><input id="em" type="email" autocomplete="email" required placeholder="you@example.com"></div><button class="btn wide" id="sendlink">Email me a sign-in code</button></form>
+    ${NATIVE && !invited ? '<button class="link" data-a="pasteinvite">Have an invite link? Paste it</button>' : ''}`}
     <div class="beta">Beta · FieldVector LLC · Your family's information is visible only to your family.</div>
   </div>`);
 }
@@ -131,7 +145,7 @@ function viewStart() {
       <div class="field"><label for="sn">Your first name</label><input id="sn" required maxlength="40" autocomplete="given-name"></div>
       <div class="field"><label for="sc">Who are you caring for?</label><input id="sc" required maxlength="60" placeholder="Mom, Dad, Grandma Jo…"></div>
       <button class="btn wide">Create circle</button></form>
-    <div class="m" style="text-align:center">Already invited? Open the link your sibling sent you.</div>
+    <div class="m" style="text-align:center">Already invited? ${NATIVE ? '<button class="link" data-a="pasteinvite">Paste the link your sibling sent you</button>' : 'Open the link your sibling sent you.'}</div>
     <button class="link" data-a="signout">Sign out</button></div>`);
 }
 
@@ -308,6 +322,9 @@ async function act(fn, ok) {
 function busy(btn, on) { if (btn) btn.disabled = on; }
 
 document.addEventListener('click', async e => {
+  // In the Android app, web links (Venmo, PayPal, Cash App) open in their own app or the browser.
+  const ext = NATIVE && e.target.closest('a[href^="http"]');
+  if (ext) { e.preventDefault(); NLaunch.openUrl({ url: ext.href }).catch(fail); }
   const w = e.target.closest('[data-weekly]'); if (w) { S.weekly = w.dataset.weekly === '1'; document.querySelectorAll('[data-weekly]').forEach(x => x.setAttribute('aria-pressed', x === w)); return; }
   const rc = e.target.closest('[data-rec]'); if (rc) { S.recSel = rc.dataset.rec; render(); return; }
   const b = e.target.closest('[data-a]'); if (!b) return;
@@ -316,6 +333,7 @@ document.addEventListener('click', async e => {
     case 'close': return closeSheet();
     case 'reload': return location.reload();
     case 'again': return viewSignIn();
+    case 'pasteinvite': return sheet(`${head('Paste your invite link')}<form id="f-paste" class="card" style="padding:0;border:0"><div class="field"><label for="pl">The link your sibling texted you</label><input id="pl" required autocomplete="off" placeholder="https://apheion.github.io/carry-together/?invite=…"></div><button class="btn wide">Continue</button></form>`);
     case 'signout': closeSheet(); await sb.auth.signOut(); store.set('ct-circle', null); return;
     case 'noinvite': store.set('ct-invite', null); return boot();
     case 'switch': store.set('ct-circle', b.dataset.id); closeSheet(); S.circleId = b.dataset.id; return act(async () => {}, 'Switched circle');
@@ -367,8 +385,13 @@ document.addEventListener('click', async e => {
     }
     case 'export': {
       const m = S.recSel, rows = [['Date', 'Person', 'Entry', 'Hours', 'Miles', 'Amount (USD)']].concat(recordItems(m).map(i => [i.date, plain(m), i.what, i.hours ?? '', i.miles ?? '', i.amount]));
+      const name = `carry-together-${plain(m).toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${todayISO()}.csv`;
+      if (NATIVE) {
+        try { const { uri } = await NFiles.writeFile({ path: name, data: csv(rows), directory: 'CACHE', encoding: 'utf8' }); await NShare.share({ title: name, files: [uri] }); } catch (err) { if (!/cancel/i.test(err?.message || '')) fail(err); }
+        return;
+      }
       const blob = new Blob([csv(rows)], { type: 'text/csv' }), url = URL.createObjectURL(blob), link = document.createElement('a');
-      link.href = url; link.download = `carry-together-${plain(m).toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${todayISO()}.csv`; link.click();
+      link.href = url; link.download = name; link.click();
       setTimeout(() => URL.revokeObjectURL(url), 2000); return toast('Record downloaded');
     }
   }
@@ -384,6 +407,16 @@ document.addEventListener('submit', async e => {
       const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: appUrl() } });
       if (error) throw error;
       return viewSignIn(email);
+    }
+    if (f.id === 'f-code') {
+      const { error } = await sb.auth.verifyOtp({ email: f.dataset.email, token: $('#oc').value.trim(), type: 'email' });
+      if (error) throw new Error(/expired|invalid/i.test(error.message) ? 'That code is wrong or expired. Check the newest email, or send a new one.' : error.message);
+      return; // onAuthStateChange takes it from here
+    }
+    if (f.id === 'f-paste') {
+      const t = inviteToken($('#pl').value);
+      if (!t) throw new Error("That doesn't look like an invite link");
+      store.set('ct-invite', t); closeSheet(); S.uid = null; return boot();
     }
     if (f.id === 'f-join') {
       const c = await q(sb.rpc('accept_invite', { p_token: f.dataset.token, p_name: $('#jn').value.trim() }));
@@ -433,3 +466,10 @@ document.addEventListener('submit', async e => {
 });
 
 boot();
+
+/* ---------- Android back button ---------- */
+if (NATIVE) NApp.addListener('backButton', ({ canGoBack }) => {
+  if ($('#scrim').classList.contains('on')) return closeSheet();
+  if (canGoBack) return history.back();
+  NApp.exitApp();
+});

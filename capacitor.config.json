@@ -1,0 +1,8 @@
+{
+  "appId": "com.fieldvectorhq.carrytogether",
+  "appName": "Carry Together",
+  "webDir": "docs",
+  "android": {
+    "backgroundColor": "#F5F6F3"
+  }
+}

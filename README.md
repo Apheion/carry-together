@@ -22,3 +22,12 @@ node tests/ledger.test.mjs
 ## Not in the beta yet
 
 Text and push notifications (the app opens the phone's share sheet instead), receipt photos, PDF report, end-to-end encryption.
+
+## Android app (Google Play testing)
+
+The Play build wraps `docs/` in a Capacitor shell (`capacitor.config.json`, package `com.fieldvectorhq.carrytogether`). Nothing Android-specific is committed: `.github/workflows/android.yml` generates the `android/` project, icons and splash (from `assets/`) on every push to `main`, then builds.
+
+- With the repo secrets `CT_UPLOAD_KEYSTORE_B64` and `CT_UPLOAD_KEYSTORE_PASSWORD` set, it builds a signed `.aab` for Play. Without them, a debug `.apk` you can sideload.
+- Download it from the run's Artifacts on the Actions tab. Version code = workflow run number, so every upload is higher than the last.
+- In the app, sign-in uses the 6-digit code from the email (the Supabase email templates must include `{{ .Token }}`), invite links can be pasted, and Venmo/PayPal/Cash App links open in their own apps.
+- Invite and reminder links always point at the public web app, so siblings without the Android app can still join.

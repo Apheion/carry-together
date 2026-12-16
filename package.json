@@ -1,0 +1,21 @@
+{
+  "name": "carry-together",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Carry Together: share the care of a parent with your siblings. Web app in docs/, Android shell via Capacitor.",
+  "scripts": {
+    "test": "node tests/ledger.test.mjs"
+  },
+  "dependencies": {
+    "@capacitor/android": "^8.0.0",
+    "@capacitor/app": "^8.0.0",
+    "@capacitor/app-launcher": "^8.0.0",
+    "@capacitor/core": "^8.0.0",
+    "@capacitor/filesystem": "^8.0.0",
+    "@capacitor/share": "^8.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/assets": "^3.0.5",
+    "@capacitor/cli": "^8.0.0"
+  }
+}

@@ -1,0 +1,405 @@
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
+import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
+import { balances, hoursByMember, csv, payLink } from './ledger.js';
+
+const sb = createClient(SUPABASE_URL, SUPABASE_KEY, {
+  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'implicit' }
+});
+
+/* ---------- small helpers ---------- */
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const usd = c => '$' + (Math.round(c) / 100).toLocaleString('en-US', { minimumFractionDigits: c % 100 ? 2 : 0, maximumFractionDigits: 2 });
+const pad = n => String(n).padStart(2, '0');
+const todayISO = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const thisMonth = () => todayISO().slice(0, 7);
+const monthName = () => new Date().toLocaleDateString('en-US', { month: 'long' });
+const short = iso => { const [y, m, d] = iso.slice(0, 10).split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); };
+const ago = ts => { const s = (Date.now() - new Date(ts)) / 1000; if (s < 90) return 'just now'; if (s < 3600) return Math.round(s / 60) + 'm ago'; if (s < 86400) return Math.round(s / 3600) + 'h ago'; return short(ts); };
+const store = { get(k) { try { return localStorage.getItem(k) } catch { return null } }, set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v) } catch {} } };
+async function q(p) { const { data, error } = await p; if (error) throw error; return data; }
+
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('on'), 3000); }
+function sheet(html) { $('#sheet').innerHTML = html; $('#scrim').classList.add('on'); $('#sheet input, #sheet textarea, #sheet button')?.focus(); }
+function closeSheet() { $('#scrim').classList.remove('on'); }
+$('#scrim').addEventListener('click', e => { if (e.target.id === 'scrim') closeSheet(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
+function fail(e) { console.error(e); toast(e?.message?.includes('Failed to fetch') ? 'No connection. Try again in a moment.' : (e?.message || 'Something went wrong')); }
+
+// Share text with siblings: native share sheet on phones, else a text message, else copy.
+function offerShare(title, text) {
+  sheet(`${'<h2 id="sheet-title">'+title+'</h2>'}<p class="m" style="margin:0">Carry Together doesn't send texts or notifications yet, so let your siblings know.</p>
+    <div class="pair"><button class="ghost" data-a="close">Skip</button><button class="btn" data-a="sharelink" data-text="${esc(text)}">Text my siblings</button></div>`);
+}
+async function shareText(text) {
+  try { if (navigator.share) { await navigator.share({ text }); return; } } catch (e) { if (e.name === 'AbortError') return; }
+  location.href = 'sms:?&body=' + encodeURIComponent(text);
+}
+
+/* ---------- state ---------- */
+const S = { session: null, uid: null, circles: [], circleId: null, d: null, recSel: null, weekly: false };
+const appUrl = () => location.origin + location.pathname;
+
+const params = new URLSearchParams(location.search);
+if (params.get('invite')) { store.set('ct-invite', params.get('invite')); history.replaceState(null, '', location.pathname + location.hash); }
+
+async function loadCircles() {
+  S.circles = await q(sb.from('members').select('circle_id, display_name, role, circles(care_for)').eq('user_id', S.uid));
+  const saved = store.get('ct-circle');
+  S.circleId = S.circles.find(c => c.circle_id === saved)?.circle_id || S.circles[0]?.circle_id || null;
+}
+
+async function loadData() {
+  const c = S.circleId;
+  const [members, asks, costs, entries, updates, payments, nudges] = await Promise.all([
+    q(sb.from('members').select('*').eq('circle_id', c).order('joined_at')),
+    q(sb.from('asks').select('*').eq('circle_id', c).order('created_at', { ascending: false })),
+    q(sb.from('costs').select('*').eq('circle_id', c).order('spent_on', { ascending: false })),
+    q(sb.from('entries').select('*').eq('circle_id', c).order('entry_date', { ascending: false }).order('created_at', { ascending: false })),
+    q(sb.from('updates').select('*').eq('circle_id', c).order('created_at', { ascending: false }).limit(20)),
+    q(sb.from('payments').select('*').eq('circle_id', c).order('created_at', { ascending: false })),
+    q(sb.from('nudges').select('*').eq('circle_id', c).order('sent_at', { ascending: false }))
+  ]);
+  const ids = updates.map(u => u.id);
+  const reads = ids.length ? await q(sb.from('update_reads').select('*').in('update_id', ids)) : [];
+  S.d = { members, asks, costs, entries, updates, payments, nudges, reads };
+  if (!S.recSel || !members.some(m => m.user_id === S.recSel)) S.recSel = S.uid;
+}
+
+const me = () => S.d.members.find(m => m.user_id === S.uid);
+const nm = id => id === S.uid ? 'You' : (S.d.members.find(m => m.user_id === id)?.display_name || 'Someone');
+const plain = id => S.d.members.find(m => m.user_id === id)?.display_name || 'Someone';
+const careFor = () => S.circles.find(c => c.circle_id === S.circleId)?.circles?.care_for || 'Mom';
+const others = () => S.d.members.filter(m => m.user_id !== S.uid);
+
+/* ---------- boot ---------- */
+async function boot() {
+  try {
+    S.session = (await sb.auth.getSession()).data.session;
+    if (/access_token|error_description/.test(location.hash)) history.replaceState(null, '', location.pathname + '#home');
+    if (!S.session) return viewSignIn();
+    S.uid = S.session.user.id;
+    const invite = store.get('ct-invite');
+    if (invite) return viewJoin(invite);
+    await loadCircles();
+    if (!S.circleId) return viewStart();
+    await loadData();
+    render();
+  } catch (e) { fail(e); viewError(); }
+}
+sb.auth.onAuthStateChange(ev => { if (ev === 'SIGNED_IN' && !S.uid) boot(); if (ev === 'SIGNED_OUT') { S.uid = null; S.d = null; boot(); } });
+
+function bare(html) { $('#nav').hidden = true; $('#screen').innerHTML = html; }
+
+function viewError() { bare(`<div class="center"><div class="brand">Carry Together</div><p>We couldn't load your family's information.</p><button class="btn" data-a="reload">Try again</button></div>`); }
+
+function viewSignIn(sent) {
+  const invited = !!store.get('ct-invite');
+  bare(`<div class="center">
+    <div class="brand">Carry Together</div>
+    <p style="margin:0">${invited ? 'You were invited to share the care of a parent with your family. Sign in to join.' : 'Share the care of a parent with your siblings: asks for help, shared costs, updates, and a record of who did what.'}</p>
+    ${sent ? `<div class="card done"><div class="t">Check your email</div><div class="m">We sent a sign-in link to ${esc(sent)}. Open it on this phone. No password needed.</div></div><button class="link" data-a="again">Use a different email</button>` :
+    `<form id="f-signin" class="card"><div class="field"><label for="em">Your email</label><input id="em" type="email" autocomplete="email" required placeholder="you@example.com"></div><button class="btn wide" id="sendlink">Email me a sign-in link</button></form>`}
+    <div class="beta">Beta · FieldVector LLC · Your family's information is visible only to your family.</div>
+  </div>`);
+}
+
+function viewJoin(token) {
+  bare(`<div class="center"><div class="brand">Join your family</div>
+    <form id="f-join" class="card"><div class="field"><label for="jn">Your first name, as your family knows you</label><input id="jn" required maxlength="40" autocomplete="given-name"></div>
+    <button class="btn wide">Join</button></form>
+    <button class="link" data-a="noinvite">I don't want to join this circle</button></div>`);
+  $('#f-join').dataset.token = token;
+}
+
+function viewStart() {
+  bare(`<div class="center"><div class="brand">Start your family's circle</div>
+    <p style="margin:0" class="m">You'll be the caregiver. Next, you'll get one link to text your siblings.</p>
+    <form id="f-start" class="card">
+      <div class="field"><label for="sn">Your first name</label><input id="sn" required maxlength="40" autocomplete="given-name"></div>
+      <div class="field"><label for="sc">Who are you caring for?</label><input id="sc" required maxlength="60" placeholder="Mom, Dad, Grandma Jo…"></div>
+      <button class="btn wide">Create circle</button></form>
+    <div class="m" style="text-align:center">Already invited? Open the link your sibling sent you.</div>
+    <button class="link" data-a="signout">Sign out</button></div>`);
+}
+
+/* ---------- main screens ---------- */
+const route = () => { const r = (location.hash || '#home').slice(1); return V[r] ? r : 'home'; };
+function render() {
+  if (!S.d) return;
+  const r = route();
+  $('#nav').hidden = false;
+  $('#screen').innerHTML = V[r]();
+  document.querySelectorAll('#nav a').forEach(a => a.dataset.r === r ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+  if (r === 'home') markRead();
+}
+window.addEventListener('hashchange', () => { if (S.d) { render(); $('#screen').scrollTop = 0; } });
+document.addEventListener('visibilitychange', async () => { if (document.visibilityState === 'visible' && S.d) { try { await loadData(); render(); } catch {} } });
+
+const hr = '<hr style="border:0;border-top:1px solid var(--line);margin:0">';
+const V = {
+  home() {
+    const d = S.d, open = d.asks.filter(a => !a.weekly && !a.taken_by && !a.done_at).slice(0, 3);
+    const hrs = hoursByMember(d.members, d.entries, thisMonth()), L = balances(d.members, d.costs, d.payments);
+    const mine = L.owes.filter(o => o.from === S.uid || o.to === S.uid), u = d.updates[0];
+    const shades = ['var(--teal)', '#6FB3A9', '#A9CBC4', '#C9D9D5', '#DCE7E4'];
+    const totalH = Object.values(hrs).reduce((a, b) => a + b, 0);
+    const seen = u ? d.reads.filter(r => r.update_id === u.id && r.user_id !== u.author).map(r => plain(r.user_id)) : [];
+    return `<div class="top"><div class="grow"><div class="eyebrow">Caring for ${esc(careFor())} · ${d.members.map(m => esc(m.display_name)).join(', ')}</div><h1>This week</h1></div><button class="btn" data-a="log">+ Log</button></div>
+    ${d.members.length < 2 ? `<section class="card warm"><div class="t">Invite your siblings</div><div class="m">Carry Together works once your family is in. Send one link by text.</div><button class="btn amb wide" data-a="invite">Get the invite link</button></section>` : ''}
+    <section class="card"><div class="head"><h2>Needs a hand</h2><a class="link" href="#asks">Ask for help</a></div>
+      ${open.length ? open.map(a => `<div class="row"><div class="grow"><div class="t">${esc(a.title)}</div><div class="m">${esc(a.when_text || 'Any time')} · asked by ${esc(nm(a.created_by))}</div></div>${a.created_by === S.uid ? '' : `<button class="ghost" data-a="take" data-id="${a.id}">I'll take it</button>`}</div>`).join(hr) : '<div class="empty">Nothing open right now.</div>'}
+    </section>
+    <section class="card"><div class="head"><h2>Who's carrying what</h2><span class="m">${monthName()}, hours</span></div>
+      ${totalH ? `<div class="bar">${d.members.map((m, i) => `<div style="flex:${hrs[m.user_id] || 0};background:${shades[i % shades.length]}"></div>`).join('')}</div>` : '<div class="m">No time logged yet this month. Tap + Log after a visit.</div>'}
+      <div class="head" style="font-size:13px">${d.members.map(m => `<span><b>${esc(m.display_name)}</b> ${+(hrs[m.user_id] || 0).toFixed(1)} hrs</span>`).join('')}</div></section>
+    <a href="#money" class="card warm" style="text-decoration:none;color:inherit;flex-direction:row;align-items:center"><div class="grow"><div class="m" style="color:var(--amber);font-weight:600">Shared costs</div>
+      <div class="t">${mine.length ? mine.map(o => o.from === S.uid ? `You owe ${esc(plain(o.to))} ${usd(o.cents)}` : `${esc(plain(o.from))} owes you ${usd(o.cents)}`).join('<br>') : 'You are all square'}</div>
+      <div class="m">${L.total ? usd(L.total) + ' shared so far' : 'No shared costs yet'}</div></div><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" style="color:var(--amber)"><path d="M9 6l6 6-6 6"/></svg></a>
+    <section class="card"><div class="head"><h2>Latest update</h2><span class="m">${u ? esc(nm(u.author)) + ' · ' + ago(u.created_at) : ''}</span></div>
+      ${u ? `<p style="margin:0;white-space:pre-line">${esc(u.body)}</p><div class="m">${seen.length ? 'Seen by ' + seen.map(esc).join(', ') : 'Not seen yet'}</div>` : '<div class="empty">Write one update instead of five texts.</div>'}
+      <button class="ghost wide" data-a="update">Post an update to everyone</button></section>
+    <div class="pair"><button class="link" data-a="invite">Invite a sibling</button><button class="link" data-a="settings">Settings</button></div>`;
+  },
+  asks() {
+    const d = S.d, rep = d.asks.filter(a => a.weekly), open = d.asks.filter(a => !a.weekly && !a.taken_by && !a.done_at), taken = d.asks.filter(a => !a.weekly && a.taken_by && !a.done_at);
+    return `<div class="grow"><div class="eyebrow">Caring for ${esc(careFor())}</div><h1>Asks</h1></div>
+    <form class="card" id="f-ask"><label for="at" style="font:700 17px Manrope,sans-serif;color:var(--ink)">Ask your siblings</label>
+      <input id="at" required maxlength="120" placeholder="e.g. Sit with ${esc(careFor())} Friday evening">
+      <input id="aw" maxlength="60" placeholder="When (e.g. Fri 6:00 pm)" aria-label="When">
+      <div class="seg" role="group" aria-label="How often"><button type="button" data-weekly="0" aria-pressed="${!S.weekly}">One time</button><button type="button" data-weekly="1" aria-pressed="${S.weekly}">Every week</button></div>
+      <button class="btn wide">Send ask</button></form>
+    <h2>Standing commitments</h2>
+    <div class="list">${rep.map(a => `<div class="row"><div class="av">${a.taken_by ? esc(plain(a.taken_by)[0]) : '?'}</div><div class="grow"><div class="t">${esc(a.title)}</div><div class="m">${esc(a.when_text || 'Weekly')} · ${a.taken_by ? esc(nm(a.taken_by)) + (a.due ? ` · ${a.kept} of ${a.due} kept` : '') : 'nobody yet'}</div></div>${a.taken_by ? (a.taken_by === S.uid ? `<button class="ghost" data-a="kept" data-id="${a.id}">Done</button>` : '') : `<button class="ghost" data-a="take" data-id="${a.id}">I'll take it</button>`}</div>`).join('') || '<div class="empty">No weekly commitments yet</div>'}</div>
+    <h2>Open</h2>
+    <div class="list">${open.map(a => `<div class="row"><div class="grow"><div class="t">${esc(a.title)}</div><div class="m">${esc(a.when_text || 'Any time')} · asked by ${esc(nm(a.created_by))}</div></div><button class="ghost" data-a="take" data-id="${a.id}">I'll take it</button></div>`).join('') || '<div class="empty">Nothing open</div>'}</div>
+    ${taken.length ? `<h2>Taken</h2><div class="list">${taken.map(a => `<div class="row"><div class="grow"><div class="t">${esc(a.title)}</div><div class="m">${esc(a.when_text || 'Any time')} · ${esc(nm(a.taken_by))} ${a.taken_by === S.uid ? 'are' : 'is'} on it</div></div>${a.taken_by === S.uid ? `<button class="ghost" data-a="finish" data-id="${a.id}">Done</button>` : ''}</div>`).join('')}</div>` : ''}`;
+  },
+  money() {
+    const d = S.d, L = balances(d.members, d.costs, d.payments);
+    const mine = L.owes.filter(o => o.from === S.uid), toMe = L.owes.filter(o => o.to === S.uid), rest = L.owes.filter(o => o.from !== S.uid && o.to !== S.uid);
+    const pending = (f, t) => d.payments.find(p => p.status === 'sent' && p.from_user === f && p.to_user === t);
+    const lastNudge = id => d.nudges.find(n => n.to_user === id && n.from_user === S.uid);
+    const confirmed = d.payments.filter(p => p.status === 'confirmed');
+    return `<div class="top"><div class="grow"><div class="eyebrow">Caring for ${esc(careFor())}</div><h1>Money</h1></div><button class="btn" data-a="cost">+ Cost</button></div>
+    <section class="card"><div class="m">Shared so far · split ${d.members.length} ways</div><div class="big">${usd(L.total)}</div><div class="m">${usd(L.share)} each</div></section>
+    ${mine.map(o => { const p = pending(o.from, o.to); return p ?
+      `<section class="card done"><div class="t">You sent ${usd(p.amount_cents)} to ${esc(plain(o.to))} by ${esc(p.via)}</div><div class="m">${esc(plain(o.to))} will confirm when it arrives. Only the person paid can mark it settled.</div></section>` :
+      `<section class="card warm"><div class="m" style="color:var(--amber);font-weight:600">Your share</div><div class="big">You owe ${esc(plain(o.to))} ${usd(o.cents)}</div><button class="btn amb wide" data-a="pay" data-to="${o.to}" data-c="${o.cents}">Pay ${esc(plain(o.to))}</button></section>`; }).join('')}
+    ${toMe.length ? `<h2>Settle up</h2>${toMe.map(o => { const p = pending(o.from, o.to), n = lastNudge(o.from); return `<section class="card warm"><div class="grow"><div class="t">${p ? `${esc(plain(o.from))} says they sent ${usd(p.amount_cents)} by ${esc(p.via)}` : `${esc(plain(o.from))} owes you ${usd(o.cents)}`}</div><div class="m">${p ? 'Check that it arrived, then confirm' : n ? 'Reminded ' + short(n.sent_at) : 'Not reminded yet'}</div></div>
+      <div class="pair">${p ? '' : `<button class="btn amb" data-a="nudge" data-to="${o.from}" data-c="${o.cents}">Nudge</button>`}<button class="ghost amb" data-a="paid" data-from="${o.from}" data-c="${p ? p.amount_cents : o.cents}" data-pid="${p ? p.id : ''}">I got paid</button></div></section>`; }).join('')}
+      <div class="m">They pay in their own app. No money passes through Carry Together.</div>` : ''}
+    ${!mine.length && !toMe.length ? `<section class="card done"><div class="t">You are all square</div></section>` : ''}
+    ${rest.map(o => `<div class="m">${esc(plain(o.from))} owes ${esc(plain(o.to))} ${usd(o.cents)}</div>`).join('')}
+    <h2>Costs</h2>
+    <div class="list">${d.costs.map(c => `<div class="row"><div class="grow"><div class="t">${esc(c.name)}</div><div class="m">Paid by ${esc(nm(c.paid_by))} · ${short(c.spent_on)}</div></div><b>${usd(c.amount_cents)}</b></div>`).join('') || '<div class="empty">Add the first shared cost: copays, groceries, mileage, a day program…</div>'}</div>
+    ${confirmed.length ? `<h2>Settled</h2><div class="list">${confirmed.map(p => `<div class="row"><div class="grow"><div class="t">${esc(plain(p.from_user))} paid ${esc(plain(p.to_user))}</div><div class="m">${esc(p.via)} · confirmed ${short(p.confirmed_at || p.created_at)}</div></div><b>${usd(p.amount_cents)}</b></div>`).join('')}</div>` : ''}`;
+  },
+  record() {
+    const d = S.d, m = S.recSel, ym = thisMonth();
+    const ent = d.entries.filter(e => e.user_id === m), paidMonth = d.costs.filter(c => c.paid_by === m && c.spent_on.startsWith(ym)).reduce((a, c) => a + c.amount_cents, 0);
+    const hrs = ent.filter(e => e.entry_date.startsWith(ym)).reduce((a, e) => a + Number(e.hours || 0), 0);
+    const items = recordItems(m);
+    return `<div class="grow"><div class="eyebrow">Caring for ${esc(careFor())}</div><h1>Record</h1></div>
+    <div class="seg" role="group" aria-label="Whose record">${d.members.map(x => `<button data-rec="${x.user_id}" aria-pressed="${x.user_id === m}">${esc(x.display_name)}</button>`).join('')}</div>
+    <div class="stats"><div><b>${+hrs.toFixed(1)}</b><span class="m">hours</span></div><div><b>${ent.filter(e => e.entry_date.startsWith(ym)).length}</b><span class="m">visits</span></div><div><b>${usd(paidMonth)}</b><span class="m">paid out</span></div></div>
+    <div class="m" style="margin-top:-6px">${monthName()} · entries can't be edited or deleted, so the record stays trustworthy</div>
+    <h2>Log</h2>
+    <div class="list">${items.map(e => `<div class="row" style="align-items:flex-start"><div style="width:52px;flex:none;font-size:13px;font-weight:600;color:var(--teal)">${short(e.date)}</div><div class="grow"><div class="t">${esc(e.what)}</div><div class="m">${esc(e.meta)}</div></div></div>`).join('') || '<div class="empty">Nothing logged yet</div>'}</div>
+    <button class="ghost wide" data-a="export">Download ${esc(plain(m))}'s record (CSV)</button>
+    <div class="m" style="text-align:center">For a personal care agreement, Medicaid paperwork, or a power-of-attorney accounting.</div>`;
+  }
+};
+
+function recordItems(m) {
+  const d = S.d;
+  return [
+    ...d.entries.filter(e => e.user_id === m).map(e => ({ date: e.entry_date, what: e.what, meta: [e.hours ? +e.hours + ' hrs' : '', e.miles ? +e.miles + ' mi' : '', 'logged ' + short(e.created_at)].filter(Boolean).join(' · '), hours: e.hours, miles: e.miles, amount: '' })),
+    ...d.costs.filter(c => c.paid_by === m).map(c => ({ date: c.spent_on, what: c.name, meta: usd(c.amount_cents) + ' shared cost', hours: '', miles: '', amount: (c.amount_cents / 100).toFixed(2) })),
+    ...d.payments.filter(p => p.status === 'confirmed' && (p.from_user === m || p.to_user === m)).map(p => ({ date: (p.confirmed_at || p.created_at).slice(0, 10), what: p.from_user === m ? 'Repaid ' + plain(p.to_user) : 'Repaid by ' + plain(p.from_user), meta: usd(p.amount_cents) + ' · ' + p.via, hours: '', miles: '', amount: ((p.from_user === m ? -1 : 1) * p.amount_cents / 100).toFixed(2) }))
+  ].sort((a, b) => b.date.localeCompare(a.date));
+}
+
+async function markRead() {
+  const u = S.d.updates[0];
+  if (!u || u.author === S.uid || S.d.reads.some(r => r.update_id === u.id && r.user_id === S.uid)) return;
+  try { await q(sb.from('update_reads').upsert({ update_id: u.id, user_id: S.uid }, { onConflict: 'update_id,user_id', ignoreDuplicates: true })); S.d.reads.push({ update_id: u.id, user_id: S.uid }); } catch {}
+}
+
+/* ---------- sheets ---------- */
+const field = (id, lab, attrs = '') => `<div class="field"><label for="${id}">${lab}</label><input id="${id}" ${attrs}></div>`;
+const head = t => `<h2 id="sheet-title">${t}</h2>`;
+const cancel = '<button type="button" class="ghost" data-a="close">Cancel</button>';
+
+const Sheets = {
+  log(prefill = '', askId = '', kind = '') {
+    sheet(`${head(`Log time with ${esc(careFor())}`)}<form id="f-log" class="card" style="padding:0;border:0" data-ask="${askId}" data-kind="${kind}">
+      ${field('lw', 'What you did', `required maxlength="120" value="${esc(prefill)}" placeholder="e.g. Visit + meal prep"`)}
+      <div class="pair">${field('lh', 'Hours', 'type="number" step="0.25" min="0" max="24" inputmode="decimal" value="2"')}${field('lm', 'Miles driven', 'type="number" step="0.1" min="0" inputmode="decimal" placeholder="0"')}</div>
+      ${field('ld', 'Date', `type="date" value="${todayISO()}" max="${todayISO()}" required`)}
+      <div class="pair">${cancel}<button class="btn">Save to record</button></div></form>`);
+  },
+  cost() {
+    sheet(`${head('Add a shared cost')}<form id="f-cost" class="card" style="padding:0;border:0">
+      ${field('cn', 'What it was for', 'required maxlength="80" placeholder="e.g. Pharmacy copays"')}
+      ${field('ca', 'Amount ($)', 'type="number" min="0.01" step="0.01" inputmode="decimal" required')}
+      ${field('cd', 'Date', `type="date" value="${todayISO()}" max="${todayISO()}" required`)}
+      <div class="m">Paid by you. Split evenly with ${others().map(o => esc(o.display_name)).join(' and ') || 'your siblings once they join'}.</div>
+      <div class="pair">${cancel}<button class="btn">Add cost</button></div></form>`);
+  },
+  update() {
+    sheet(`${head('Update everyone')}<form id="f-upd" class="card" style="padding:0;border:0"><div class="field"><label for="ub">Write it once; everyone sees it here</label><textarea id="ub" required maxlength="2000" placeholder="How is ${esc(careFor())} this week?"></textarea></div>
+      <div class="pair">${cancel}<button class="btn">Post</button></div></form>`);
+  },
+  async invite() {
+    try {
+      const inv = await q(sb.from('invites').insert({ circle_id: S.circleId, created_by: S.uid }).select().single());
+      const link = `${appUrl()}?invite=${inv.token}`;
+      sheet(`${head('Invite a sibling')}<p style="margin:0">Text this link to your siblings. It works for 14 days and lets them join ${esc(careFor())}'s circle, free.</p>
+        <input readonly value="${esc(link)}" aria-label="Invite link" onclick="this.select()">
+        <div class="pair"><button class="ghost" data-a="close">Done</button><button class="btn" data-a="sharelink" data-text="${esc(`Join me on Carry Together so we can share ${careFor()}'s care: ${link}`)}">Send by text</button></div>`);
+    } catch (e) { fail(e); }
+  },
+  pay(to, cents) {
+    const h = S.d.members.find(m => m.user_id === to)?.pay_handles || {};
+    const apps = ['Venmo', 'PayPal', 'Cash App'].filter(a => h[a]);
+    const note = `${careFor()}'s care`;
+    sheet(`${head(`Pay ${esc(plain(to))} ${usd(cents)}`)}
+      ${apps.length ? `<p class="m" style="margin:0">Opens your payment app with ${usd(cents)} filled in. Come back here afterward.</p>
+      ${apps.map(a => `<a class="ghost wide" style="min-height:52px;border-radius:14px;display:flex;justify-content:space-between;align-items:center;border-color:var(--line);color:var(--ink);text-decoration:none" href="${esc(payLink(a, h[a], cents, note))}" target="_blank" rel="noopener" data-a="sent" data-to="${to}" data-c="${cents}" data-via="${a}"><span>${a}</span><span class="m">${esc(h[a])}</span></a>`).join('')}` :
+      `<p class="m" style="margin:0">${esc(plain(to))} hasn't added a Venmo, PayPal or Cash App handle yet. They can add one in Settings.</p>`}
+      <button class="link" data-a="sent" data-to="${to}" data-c="${cents}" data-via="another way">I paid another way (Zelle, check, cash)</button>
+      <button class="ghost" data-a="close">Not now</button>`);
+  },
+  settings() {
+    const m = me(), h = m.pay_handles || {};
+    sheet(`${head('Settings')}<form id="f-set" class="card" style="padding:0;border:0">
+      ${field('sn2', 'Your name', `required maxlength="40" value="${esc(m.display_name)}"`)}
+      <div class="m">So siblings can pay you back. Leave blank any you don't use.</div>
+      ${field('hv', 'Venmo', `maxlength="40" placeholder="@your-name" value="${esc(h.Venmo || '')}"`)}
+      ${field('hp', 'PayPal.me', `maxlength="60" placeholder="paypal.me/yourname" value="${esc(h.PayPal || '')}"`)}
+      ${field('hc', 'Cash App', `maxlength="40" placeholder="$yourname" value="${esc(h['Cash App'] || '')}"`)}
+      <div class="pair">${cancel}<button class="btn">Save</button></div></form>
+      <div class="m">Signed in as ${esc(S.session.user.email)}</div>
+      ${S.circles.length > 1 ? `<div class="field"><label>Switch circle</label>${S.circles.map(c => `<button class="ghost" data-a="switch" data-id="${c.circle_id}">${esc(c.circles?.care_for || 'Circle')}${c.circle_id === S.circleId ? ' (current)' : ''}</button>`).join('')}</div>` : ''}
+      <button class="link" data-a="signout">Sign out</button>`);
+  }
+};
+
+/* ---------- actions ---------- */
+async function act(fn, ok) {
+  try { await fn(); await loadData(); render(); if (ok) toast(ok); } catch (e) { fail(e); }
+}
+function busy(btn, on) { if (btn) btn.disabled = on; }
+
+document.addEventListener('click', async e => {
+  const w = e.target.closest('[data-weekly]'); if (w) { S.weekly = w.dataset.weekly === '1'; document.querySelectorAll('[data-weekly]').forEach(x => x.setAttribute('aria-pressed', x === w)); return; }
+  const rc = e.target.closest('[data-rec]'); if (rc) { S.recSel = rc.dataset.rec; render(); return; }
+  const b = e.target.closest('[data-a]'); if (!b) return;
+  const a = b.dataset.a, ask = S.d?.asks.find(x => x.id === b.dataset.id);
+  switch (a) {
+    case 'close': return closeSheet();
+    case 'reload': return location.reload();
+    case 'again': return viewSignIn();
+    case 'signout': closeSheet(); await sb.auth.signOut(); store.set('ct-circle', null); return;
+    case 'noinvite': store.set('ct-invite', null); return boot();
+    case 'switch': store.set('ct-circle', b.dataset.id); closeSheet(); S.circleId = b.dataset.id; return act(async () => {}, 'Switched circle');
+    case 'log': return Sheets.log();
+    case 'cost': return Sheets.cost();
+    case 'update': return Sheets.update();
+    case 'invite': return Sheets.invite();
+    case 'settings': return Sheets.settings();
+    case 'sharelink': closeSheet(); return shareText(b.dataset.text);
+    case 'take':
+      busy(b, true);
+      return act(async () => {
+        const r = await q(sb.from('asks').update({ taken_by: S.uid }).eq('id', ask.id).is('taken_by', null).select());
+        if (!r.length) throw new Error('Someone already took that one');
+      }, ask.weekly ? "It's yours each week" : `You're on it`);
+    case 'kept': return Sheets.log(ask.title, ask.id, 'kept');
+    case 'finish': return Sheets.log(ask.title, ask.id, 'finish');
+    case 'pay': return Sheets.pay(b.dataset.to, +b.dataset.c);
+    case 'sent':
+      if (b.tagName !== 'A') e.preventDefault();
+      closeSheet();
+      return act(() => q(sb.from('payments').insert({ circle_id: S.circleId, from_user: S.uid, to_user: b.dataset.to, amount_cents: +b.dataset.c, via: b.dataset.via, status: 'sent' })), `${plain(b.dataset.to)} will confirm when it arrives`);
+    case 'paid':
+      busy(b, true);
+      return act(async () => {
+        if (b.dataset.pid) await q(sb.from('payments').update({ status: 'confirmed' }).eq('id', b.dataset.pid));
+        else await q(sb.from('payments').insert({ circle_id: S.circleId, from_user: b.dataset.from, to_user: S.uid, amount_cents: +b.dataset.c, via: 'marked paid by ' + plain(S.uid), status: 'confirmed' }));
+      }, 'Settled and added to the record');
+    case 'nudge': {
+      const to = b.dataset.to;
+      try { await q(sb.from('nudges').insert({ circle_id: S.circleId, from_user: S.uid, to_user: to })); } catch (err) { return fail(err); }
+      await act(async () => {});
+      return offerShare(`Remind ${esc(plain(to))}`, `Hi ${plain(to)}, friendly reminder: your share of ${careFor()}'s costs is ${usd(+b.dataset.c)}. Details in Carry Together: ${appUrl()}`);
+    }
+    case 'export': {
+      const m = S.recSel, rows = [['Date', 'Person', 'Entry', 'Hours', 'Miles', 'Amount (USD)']].concat(recordItems(m).map(i => [i.date, plain(m), i.what, i.hours ?? '', i.miles ?? '', i.amount]));
+      const blob = new Blob([csv(rows)], { type: 'text/csv' }), url = URL.createObjectURL(blob), link = document.createElement('a');
+      link.href = url; link.download = `carry-together-${plain(m).toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${todayISO()}.csv`; link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 2000); return toast('Record downloaded');
+    }
+  }
+});
+
+document.addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = e.target, btn = f.querySelector('button:not([type=button])');
+  busy(btn, true);
+  try {
+    if (f.id === 'f-signin') {
+      const email = $('#em').value.trim();
+      const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: appUrl() } });
+      if (error) throw error;
+      return viewSignIn(email);
+    }
+    if (f.id === 'f-join') {
+      const c = await q(sb.rpc('accept_invite', { p_token: f.dataset.token, p_name: $('#jn').value.trim() }));
+      store.set('ct-invite', null); store.set('ct-circle', c);
+      return boot();
+    }
+    if (f.id === 'f-start') {
+      const c = await q(sb.rpc('create_circle', { p_care_for: $('#sc').value.trim(), p_name: $('#sn').value.trim() }));
+      store.set('ct-circle', c);
+      await boot(); return Sheets.invite();
+    }
+    if (f.id === 'f-ask') {
+      const title = $('#at').value.trim(), when = $('#aw').value.trim();
+      await q(sb.from('asks').insert({ circle_id: S.circleId, title, when_text: when || null, weekly: S.weekly, created_by: S.uid }));
+      await loadData(); render();
+      toast('Ask posted');
+      if (others().length) offerShare('Ask posted', `Can someone help with ${careFor()}? ${title}${when ? ' (' + when + ')' : ''}. Claim it in Carry Together: ${appUrl()}#asks`);
+      return;
+    }
+    if (f.id === 'f-log') {
+      const hours = $('#lh').value === '' ? null : +$('#lh').value, miles = $('#lm').value === '' ? null : +$('#lm').value;
+      await q(sb.from('entries').insert({ circle_id: S.circleId, user_id: S.uid, what: $('#lw').value.trim(), hours, miles, entry_date: $('#ld').value }));
+      const ask = S.d.asks.find(x => x.id === f.dataset.ask);
+      if (ask && f.dataset.kind === 'kept') await q(sb.from('asks').update({ kept: ask.kept + 1, due: ask.due + 1 }).eq('id', ask.id));
+      if (ask && f.dataset.kind === 'finish') await q(sb.from('asks').update({ done_at: new Date().toISOString() }).eq('id', ask.id));
+      closeSheet(); return act(async () => {}, 'Saved to your record');
+    }
+    if (f.id === 'f-cost') {
+      const cents = Math.round(+$('#ca').value * 100);
+      await q(sb.from('costs').insert({ circle_id: S.circleId, name: $('#cn').value.trim(), amount_cents: cents, paid_by: S.uid, spent_on: $('#cd').value }));
+      closeSheet(); return act(async () => {}, 'Cost added and split');
+    }
+    if (f.id === 'f-upd') {
+      const body = $('#ub').value.trim();
+      await q(sb.from('updates').insert({ circle_id: S.circleId, author: S.uid, body }));
+      closeSheet(); await act(async () => {}, 'Update posted');
+      if (others().length) offerShare('Update posted', `Update on ${careFor()}: ${body.slice(0, 200)}${body.length > 200 ? '…' : ''}\n${appUrl()}`);
+      return;
+    }
+    if (f.id === 'f-set') {
+      const handles = {}; const v = $('#hv').value.trim(), p = $('#hp').value.trim(), c = $('#hc').value.trim();
+      if (v) handles.Venmo = v; if (p) handles.PayPal = p; if (c) handles['Cash App'] = c;
+      await q(sb.from('members').update({ display_name: $('#sn2').value.trim(), pay_handles: handles }).eq('circle_id', S.circleId).eq('user_id', S.uid));
+      closeSheet(); return act(async () => {}, 'Saved');
+    }
+  } catch (err) { fail(err); } finally { busy(btn, false); }
+});
+
+boot();

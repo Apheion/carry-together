@@ -157,17 +157,17 @@ const V = {
     const shades = ['var(--teal)', '#6FB3A9', '#A9CBC4', '#C9D9D5', '#DCE7E4'];
     const totalH = Object.values(hrs).reduce((a, b) => a + b, 0);
     const seen = u ? d.reads.filter(r => r.update_id === u.id && r.user_id !== u.author).map(r => plain(r.user_id)) : [];
-    return `<div class="top"><div class="grow"><div class="eyebrow">Caring for ${esc(careFor())} · ${d.members.map(m => esc(m.display_name)).join(', ')}</div><h1>This week</h1></div><button class="btn" data-a="log">+ Log</button></div>
+    return `<div class="top"><div class="grow"><div class="eyebrow">Caring for ${esc(careFor())} · ${d.members.map(m => esc(m.display_name)).join(', ')}</div><h1>This week</h1></div><button class="btn" data-a="log">+ Log time</button></div>
     ${isCaregiver() ? d.pending.map(p => `<section class="card warm"><div class="t">${esc(p.display_name)} wants to join</div><div class="m">They opened your invite link and signed in as a new member. Only approve people you know.</div><div class="pair"><button class="ghost amb" data-a="decline" data-id="${p.user_id}">Decline</button><button class="btn amb" data-a="approve" data-id="${p.user_id}">Approve</button></div></section>`).join('') : ''}
     ${d.members.length < 2 && !d.pending.length ? `<section class="card warm"><div class="t">Invite your siblings</div><div class="m">Carry Together works once your family is in. Send one link by text.</div><button class="btn amb wide" data-a="invite">Get the invite link</button></section>` : ''}
-    <section class="card"><div class="head"><h2>Needs a hand</h2><a class="link" href="#asks">Ask for help</a></div>
-      ${open.length ? open.map(a => `<div class="row"><div class="grow"><div class="t">${esc(a.title)}</div><div class="m">${esc(a.when_text || 'Any time')} · asked by ${esc(nm(a.created_by))}</div></div>${a.created_by === S.uid ? '' : `<button class="ghost" data-a="take" data-id="${a.id}">I'll take it</button>`}</div>`).join(hr) : '<div class="empty">Nothing open right now.</div>'}
+    <section class="card"><div class="head"><h2>Needs help</h2><a class="link" href="#asks">Ask for help</a></div>
+      ${open.length ? open.map(a => `<div class="row"><div class="grow"><div class="t">${esc(a.title)}</div><div class="m">${esc(a.when_text || 'Any time')} · asked by ${esc(nm(a.created_by))}</div></div>${a.created_by === S.uid ? '' : `<button class="ghost" data-a="take" data-id="${a.id}">I'll do it</button>`}</div>`).join(hr) : '<div class="empty">Nothing open right now.</div>'}
     </section>
     <section class="card"><div class="head"><h2>Time with ${esc(careFor())}</h2><span class="m">Hours logged in ${monthName()}</span></div>
-      ${totalH ? `<div class="bar">${d.members.map((m, i) => `<div style="flex:${hrs[m.user_id] || 0};background:${shades[i % shades.length]}"></div>`).join('')}</div>` : '<div class="m">No time logged yet this month. Tap + Log after you help ${esc(careFor())}.</div>'}
+      ${totalH ? `<div class="bar">${d.members.map((m, i) => `<div style="flex:${hrs[m.user_id] || 0};background:${shades[i % shades.length]}"></div>`).join('')}</div>` : `<div class="m">No time logged yet this month. Tap + Log time after you help ${esc(careFor())}.</div>`}
       <div class="head" style="font-size:13px">${d.members.map(m => `<span><b>${esc(m.display_name)}</b> ${+(hrs[m.user_id] || 0).toFixed(1)} hrs</span>`).join('')}</div></section>
     <a href="#money" class="card warm" style="text-decoration:none;color:inherit;flex-direction:row;align-items:center"><div class="grow"><div class="m" style="color:var(--amber);font-weight:600">Shared costs</div>
-      <div class="t">${mine.length ? mine.map(o => o.from === S.uid ? `You owe ${esc(plain(o.to))} ${usd(o.cents)}` : `${esc(plain(o.from))} owes you ${usd(o.cents)}`).join('<br>') : 'You are all square'}</div>
+      <div class="t">${mine.length ? mine.map(o => o.from === S.uid ? `You owe ${esc(plain(o.to))} ${usd(o.cents)}` : `${esc(plain(o.from))} owes you ${usd(o.cents)}`).join('<br>') : "Everyone's paid up"}</div>
       <div class="m">${L.total ? usd(L.total) + ' shared so far' : 'No shared costs yet'}</div></div><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" style="color:var(--amber)"><path d="M9 6l6 6-6 6"/></svg></a>
     <section class="card"><div class="head"><h2>Latest update</h2><span class="m">${u ? esc(nm(u.author)) + ' · ' + ago(u.created_at) : ''}</span></div>
       ${u ? `<p style="margin:0;white-space:pre-line">${esc(u.body)}</p><div class="m">${seen.length ? 'Seen by ' + seen.map(esc).join(', ') : 'Not seen yet'}</div>` : '<div class="empty">Write one update instead of five texts.</div>'}
@@ -182,11 +182,11 @@ const V = {
       <input id="aw" maxlength="60" placeholder="When (e.g. Fri 6:00 pm)" aria-label="When">
       <div class="seg" role="group" aria-label="How often"><button type="button" data-weekly="0" aria-pressed="${!S.weekly}">One time</button><button type="button" data-weekly="1" aria-pressed="${S.weekly}">Every week</button></div>
       <button class="btn wide">Send ask</button></form>
-    <h2>Standing commitments</h2>
-    <div class="list">${rep.map(a => `<div class="row"><div class="av">${a.taken_by ? esc(plain(a.taken_by)[0]) : '?'}</div><div class="grow"><div class="t">${esc(a.title)}</div><div class="m">${esc(a.when_text || 'Weekly')} · ${a.taken_by ? esc(nm(a.taken_by)) + (a.due ? ` · ${a.kept} of ${a.due} kept` : '') : 'nobody yet'}</div></div>${a.taken_by ? (a.taken_by === S.uid ? `<button class="ghost" data-a="kept" data-id="${a.id}">Done</button>` : '') : `<button class="ghost" data-a="take" data-id="${a.id}">I'll take it</button>`}</div>`).join('') || '<div class="empty">No weekly commitments yet</div>'}</div>
-    <h2>Open</h2>
-    <div class="list">${open.map(a => `<div class="row"><div class="grow"><div class="t">${esc(a.title)}</div><div class="m">${esc(a.when_text || 'Any time')} · asked by ${esc(nm(a.created_by))}</div></div><button class="ghost" data-a="take" data-id="${a.id}">I'll take it</button></div>`).join('') || '<div class="empty">Nothing open</div>'}</div>
-    ${taken.length ? `<h2>Taken</h2><div class="list">${taken.map(a => `<div class="row"><div class="grow"><div class="t">${esc(a.title)}</div><div class="m">${esc(a.when_text || 'Any time')} · ${esc(nm(a.taken_by))} ${a.taken_by === S.uid ? 'are' : 'is'} on it</div></div>${a.taken_by === S.uid ? `<button class="ghost" data-a="finish" data-id="${a.id}">Done</button>` : ''}</div>`).join('')}</div>` : ''}`;
+    <h2>Every week</h2>
+    <div class="list">${rep.map(a => `<div class="row"><div class="av">${a.taken_by ? esc(plain(a.taken_by)[0]) : '?'}</div><div class="grow"><div class="t">${esc(a.title)}</div><div class="m">${esc(a.when_text || 'Weekly')} · ${a.taken_by ? esc(nm(a.taken_by)) + (a.due ? ` · done ${a.kept} of ${a.due} weeks` : '') : 'nobody yet'}</div></div>${a.taken_by ? (a.taken_by === S.uid ? `<button class="ghost" data-a="kept" data-id="${a.id}">Done</button>` : '') : `<button class="ghost" data-a="take" data-id="${a.id}">I'll do it</button>`}</div>`).join('') || '<div class="empty">Nothing weekly yet. Choose “Every week” when you ask.</div>'}</div>
+    <h2>Still needs someone</h2>
+    <div class="list">${open.map(a => `<div class="row"><div class="grow"><div class="t">${esc(a.title)}</div><div class="m">${esc(a.when_text || 'Any time')} · asked by ${esc(nm(a.created_by))}</div></div><button class="ghost" data-a="take" data-id="${a.id}">I'll do it</button></div>`).join('') || '<div class="empty">Nothing open</div>'}</div>
+    ${taken.length ? `<h2>Someone's on it</h2><div class="list">${taken.map(a => `<div class="row"><div class="grow"><div class="t">${esc(a.title)}</div><div class="m">${esc(a.when_text || 'Any time')} · ${esc(nm(a.taken_by))} ${a.taken_by === S.uid ? 'are' : 'is'} on it</div></div>${a.taken_by === S.uid ? `<button class="ghost" data-a="finish" data-id="${a.id}">Done</button>` : ''}</div>`).join('')}</div>` : ''}`;
   },
   money() {
     const d = S.d, L = balances(d.members, d.costs, d.payments);
@@ -194,19 +194,19 @@ const V = {
     const pending = (f, t) => d.payments.find(p => p.status === 'sent' && p.from_user === f && p.to_user === t);
     const lastNudge = id => d.nudges.find(n => n.to_user === id && n.from_user === S.uid);
     const confirmed = d.payments.filter(p => p.status === 'confirmed');
-    return `<div class="top"><div class="grow"><div class="eyebrow">Caring for ${esc(careFor())}</div><h1>Money</h1></div><button class="btn" data-a="cost">+ Cost</button></div>
-    <section class="card"><div class="m">Shared so far · split ${d.members.length} ways</div><div class="big">${usd(L.total)}</div><div class="m">${usd(L.share)} each</div></section>
+    return `<div class="top"><div class="grow"><div class="eyebrow">Caring for ${esc(careFor())}</div><h1>Money</h1></div><button class="btn" data-a="cost">+ Add cost</button></div>
+    <section class="card"><div class="m">Shared costs so far · split evenly between ${d.members.length} people</div><div class="big">${usd(L.total)}</div><div class="m">${usd(L.share)} each</div></section>
     ${mine.map(o => { const p = pending(o.from, o.to); return p ?
       `<section class="card done"><div class="t">You sent ${usd(p.amount_cents)} to ${esc(plain(o.to))} by ${esc(p.via)}</div><div class="m">${esc(plain(o.to))} will confirm when it arrives. Only the person paid can mark it settled.</div></section>` :
       `<section class="card warm"><div class="m" style="color:var(--amber);font-weight:600">Your share</div><div class="big">You owe ${esc(plain(o.to))} ${usd(o.cents)}</div><button class="btn amb wide" data-a="pay" data-to="${o.to}" data-c="${o.cents}">Pay ${esc(plain(o.to))}</button></section>`; }).join('')}
-    ${toMe.length ? `<h2>Settle up</h2>${toMe.map(o => { const p = pending(o.from, o.to), n = lastNudge(o.from); return `<section class="card warm"><div class="grow"><div class="t">${p ? `${esc(plain(o.from))} says they sent ${usd(p.amount_cents)} by ${esc(p.via)}` : `${esc(plain(o.from))} owes you ${usd(o.cents)}`}</div><div class="m">${p ? 'Check that it arrived, then confirm' : n ? 'Reminded ' + short(n.sent_at) : 'Not reminded yet'}</div></div>
-      <div class="pair">${p ? '' : `<button class="btn amb" data-a="nudge" data-to="${o.from}" data-c="${o.cents}">Nudge</button>`}<button class="ghost amb" data-a="paid" data-from="${o.from}" data-c="${p ? p.amount_cents : o.cents}" data-pid="${p ? p.id : ''}">I got paid</button></div></section>`; }).join('')}
+    ${toMe.length ? `<h2>Paying you back</h2>${toMe.map(o => { const p = pending(o.from, o.to), n = lastNudge(o.from); return `<section class="card warm"><div class="grow"><div class="t">${p ? `${esc(plain(o.from))} says they sent ${usd(p.amount_cents)} by ${esc(p.via)}` : `${esc(plain(o.from))} owes you ${usd(o.cents)}`}</div><div class="m">${p ? 'Check that it arrived, then confirm' : n ? 'Reminded ' + short(n.sent_at) : 'No reminder sent yet'}</div></div>
+      <div class="pair">${p ? '' : `<button class="btn amb" data-a="nudge" data-to="${o.from}" data-c="${o.cents}">Send a reminder</button>`}<button class="ghost amb" data-a="paid" data-from="${o.from}" data-c="${p ? p.amount_cents : o.cents}" data-pid="${p ? p.id : ''}">They paid me</button></div></section>`; }).join('')}
       <div class="m">They pay in their own app. No money passes through Carry Together.</div>` : ''}
-    ${!mine.length && !toMe.length ? `<section class="card done"><div class="t">You are all square</div></section>` : ''}
+    ${!mine.length && !toMe.length ? `<section class="card done"><div class="t">Everyone's paid up</div></section>` : ''}
     ${rest.map(o => `<div class="m">${esc(plain(o.from))} owes ${esc(plain(o.to))} ${usd(o.cents)}</div>`).join('')}
     <h2>Costs</h2>
     <div class="list">${d.costs.map(c => `<div class="row"><div class="grow"><div class="t">${esc(c.name)}</div><div class="m">Paid by ${esc(nm(c.paid_by))} · ${short(c.spent_on)}</div></div><b>${usd(c.amount_cents)}</b></div>`).join('') || '<div class="empty">Add the first shared cost: copays, groceries, mileage, a day program…</div>'}</div>
-    ${confirmed.length ? `<h2>Settled</h2><div class="list">${confirmed.map(p => `<div class="row"><div class="grow"><div class="t">${esc(plain(p.from_user))} paid ${esc(plain(p.to_user))}</div><div class="m">${esc(p.via)} · confirmed ${short(p.confirmed_at || p.created_at)}</div></div><b>${usd(p.amount_cents)}</b></div>`).join('')}</div>` : ''}`;
+    ${confirmed.length ? `<h2>Paid back</h2><div class="list">${confirmed.map(p => `<div class="row"><div class="grow"><div class="t">${esc(plain(p.from_user))} paid ${esc(plain(p.to_user))}</div><div class="m">${esc(p.via)} · confirmed ${short(p.confirmed_at || p.created_at)}</div></div><b>${usd(p.amount_cents)}</b></div>`).join('')}</div>` : ''}`;
   },
   record() {
     const d = S.d, m = S.recSel, ym = thisMonth();
@@ -215,7 +215,7 @@ const V = {
     const items = recordItems(m);
     return `<div class="grow"><div class="eyebrow">Caring for ${esc(careFor())}</div><h1>Record</h1></div>
     <div class="seg" role="group" aria-label="Whose record">${d.members.map(x => `<button data-rec="${x.user_id}" aria-pressed="${x.user_id === m}">${esc(x.display_name)}</button>`).join('')}</div>
-    <div class="stats"><div><b>${+hrs.toFixed(1)}</b><span class="m">hours</span></div><div><b>${ent.filter(e => e.entry_date.startsWith(ym)).length}</b><span class="m">visits</span></div><div><b>${usd(paidMonth)}</b><span class="m">paid out</span></div></div>
+    <div class="stats"><div><b>${+hrs.toFixed(1)}</b><span class="m">hours</span></div><div><b>${ent.filter(e => e.entry_date.startsWith(ym)).length}</b><span class="m">visits</span></div><div><b>${usd(paidMonth)}</b><span class="m">spent</span></div></div>
     <div class="m" style="margin-top:-6px">${monthName()} · entries can't be edited or deleted, so the record stays trustworthy</div>
     <h2>Log</h2>
     <div class="list">${items.map(e => `<div class="row" style="align-items:flex-start"><div style="width:52px;flex:none;font-size:13px;font-weight:600;color:var(--teal)">${short(e.date)}</div><div class="grow"><div class="t">${esc(e.what)}</div><div class="m">${esc(e.meta)}</div></div></div>`).join('') || '<div class="empty">Nothing logged yet</div>'}</div>
@@ -358,7 +358,7 @@ document.addEventListener('click', async e => {
       return act(async () => {
         if (b.dataset.pid) await q(sb.from('payments').update({ status: 'confirmed' }).eq('id', b.dataset.pid));
         else await q(sb.from('payments').insert({ circle_id: S.circleId, from_user: b.dataset.from, to_user: S.uid, amount_cents: +b.dataset.c, via: 'marked paid by ' + plain(S.uid), status: 'confirmed' }));
-      }, 'Settled and added to the record');
+      }, 'Marked paid and added to the record');
     case 'nudge': {
       const to = b.dataset.to;
       try { await q(sb.from('nudges').insert({ circle_id: S.circleId, from_user: S.uid, to_user: to })); } catch (err) { return fail(err); }

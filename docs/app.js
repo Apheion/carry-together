@@ -142,7 +142,7 @@ sb.auth.onAuthStateChange(ev => { if (ev === 'SIGNED_IN' && !S.uid) boot(); if (
 
 function bare(html) { $('#nav').hidden = true; $('#screen').innerHTML = html; }
 
-function viewError() { bare(`<div class="center"><div class="brand">Carry Together</div><p>We couldn't load your family's information.</p><button class="btn" data-a="reload">Try again</button></div>`); }
+function viewError() { bare(`<div class="center"><div class="brand">Carry Together</div><p>We couldn't load your circle's information.</p><button class="btn" data-a="reload">Try again</button></div>`); }
 
 function viewSignIn(sent) {
   const invited = !!store.get('ct-invite');
@@ -154,13 +154,13 @@ function viewSignIn(sent) {
     <button class="link" data-a="again">Use a different email</button>` :
     `<form id="f-signin" class="card"><div class="field"><label for="em">Your email</label><input id="em" type="email" autocomplete="email" required placeholder="you@example.com"></div><button class="btn wide" id="sendlink">Email me a sign-in code</button></form>
     ${NATIVE && !invited ? '<button class="link" data-a="pasteinvite">Have an invite link? Paste it</button>' : ''}`}
-    <div class="beta">Beta · FieldVector LLC · Your family's information is visible only to your family.</div>
+    <div class="beta">Beta · FieldVector LLC · Your circle's information is visible only to the people in it.</div>
   </div>`);
 }
 
 function viewJoin(token) {
-  bare(`<div class="center"><div class="brand">Join your family</div>
-    <form id="f-join" class="card"><div class="field"><label for="jn">Your first name, as your family knows you</label><input id="jn" required maxlength="40" autocomplete="given-name"></div>
+  bare(`<div class="center"><div class="brand">Join the care circle</div>
+    <form id="f-join" class="card"><div class="field"><label for="jn">Your first name, as the circle knows you</label><input id="jn" required maxlength="40" autocomplete="given-name"></div>
     <button class="btn wide">Join</button></form>
     <button class="link" data-a="noinvite">I don't want to join this circle</button></div>`);
   $('#f-join').dataset.token = token;
@@ -169,17 +169,17 @@ function viewJoin(token) {
 function viewWaiting() {
   const w = S.waiting[0];
   bare(`<div class="center"><div class="brand">Almost in</div>
-    <div class="card done"><div class="t">Waiting for approval</div><div class="m">You asked to join ${esc(w.circles?.care_for || 'your family')}'s circle as ${esc(w.display_name)}. The caregiver who invited you needs to approve you in Carry Together. Nothing is shared with you until then.</div></div>
+    <div class="card done"><div class="t">Waiting for approval</div><div class="m">You asked to join ${esc(w.circles?.care_for || 'the')}'s circle as ${esc(w.display_name)}. The caregiver who invited you needs to approve you in Carry Together. Nothing is shared with you until then.</div></div>
     <button class="btn wide" data-a="reload">Check again</button>
     <button class="link" data-a="signout">Sign out</button></div>`);
 }
 
 function viewStart() {
   bare(`<div class="center"><div class="brand">Start a care circle</div>
-    <p style="margin:0" class="m">You'll be the caregiver. Next, you'll get one link to text to family, friends or anyone helping.</p>
+    <p style="margin:0" class="m">You'll be the caregiver. Next, you'll get one link to text to family, friends, a babysitter or anyone helping.</p>
     <form id="f-start" class="card">
       <div class="field"><label for="sn">Your first name</label><input id="sn" required maxlength="40" autocomplete="given-name"></div>
-      <div class="field"><label for="sc">Who are you caring for?</label><input id="sc" required maxlength="60" placeholder="Mom, Grandpa Jo, Sam, Archie the dog…"></div>
+      <div class="field"><label for="sc">Who are you caring for?</label><input id="sc" required maxlength="60" placeholder="Mom, Grandpa Jo, the kids, Archie the dog…"></div>
       <button class="btn wide">Create circle</button></form>
     <div class="m" style="text-align:center">Already invited? ${NATIVE ? '<button class="link" data-a="pasteinvite">Paste the invite link you were sent</button>' : 'Open the invite link you were sent.'}</div>
     <button class="link" data-a="signout">Sign out</button></div>`);
@@ -330,7 +330,7 @@ const Sheets = {
     try {
       const inv = await q(sb.from('invites').insert({ circle_id: S.circleId, created_by: S.uid }).select().single());
       const link = `${appUrl()}?invite=${inv.token}`;
-      sheet(`${head('Invite someone')}<p style="margin:0">Text this link to family, friends or anyone helping. It works for 14 days and lets them join ${esc(careFor())}'s circle, free.</p>
+      sheet(`${head('Invite someone')}<p style="margin:0">Text this link to family, friends, a babysitter or anyone helping. It works for 14 days and lets them join ${esc(careFor())}'s circle, free.</p>
         <input readonly value="${esc(link)}" aria-label="Invite link" onclick="this.select()">
         <div class="pair"><button class="ghost" data-a="close">Done</button><button class="btn" data-a="sharelink" data-text="${esc(`Join me on Carry Together so we can share ${careFor()}'s care: ${link}`)}">Send by text</button></div>`);
     } catch (e) { fail(e); }
@@ -384,7 +384,7 @@ document.addEventListener('click', async e => {
     case 'again': return viewSignIn();
     case 'askdelete': {
       const mail = `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent('Delete my Carry Together account')}&body=${encodeURIComponent(`Please delete my Carry Together account.\n\nSign-in email: ${S.session.user.email}\nName in the app: ${me()?.display_name || ''}\n\n(Optional) Also delete the time, costs and paybacks I added to my family's record: yes / no`)}`;
-      return sheet(`${head('Delete your account?')}<p style="margin:0">We delete your account, email, name and payment usernames within 30 days. Time and costs you added to your family's record stay there as "Former member" unless you ask us to remove them too.</p>
+      return sheet(`${head('Delete your account?')}<p style="margin:0">We delete your account, email, name and payment usernames within 30 days. Time and costs you added to the circle's record stay there as "Former member" unless you ask us to remove them too.</p>
         <p class="m" style="margin:0">This sends us an email from your phone so we know the request is really from you. <a class="link" href="${PUBLIC_URL}delete-account.html" target="_blank" rel="noopener">Details</a></p>
         <div class="pair"><button class="ghost" data-a="close">Cancel</button><a class="btn amb" style="display:flex;align-items:center;justify-content:center;text-decoration:none" href="${esc(mail)}">Email the request</a></div>`);
     }
@@ -405,7 +405,7 @@ document.addEventListener('click', async e => {
     case 'askremove':
       return sheet(`<h2 id="sheet-title">Remove ${esc(plain(b.dataset.id))}?</h2><p style="margin:0" class="m">They lose access right away. What they logged stays in the record, and any ask they'd claimed goes back to open.</p><div class="pair"><button class="ghost" data-a="close">Cancel</button><button class="btn amb" data-a="remove" data-id="${b.dataset.id}">Remove</button></div>`);
     case 'askleave':
-      return sheet(`<h2 id="sheet-title">Leave this circle?</h2><p style="margin:0" class="m">You lose access right away. What you logged stays in the family's record. To come back, ask the caregiver for help.</p><div class="pair"><button class="ghost" data-a="close">Cancel</button><button class="btn amb" data-a="remove" data-id="${S.uid}">Leave</button></div>`);
+      return sheet(`<h2 id="sheet-title">Leave this circle?</h2><p style="margin:0" class="m">You lose access right away. What you logged stays in the circle's record. To come back, ask the caregiver for help.</p><div class="pair"><button class="ghost" data-a="close">Cancel</button><button class="btn amb" data-a="remove" data-id="${S.uid}">Leave</button></div>`);
     case 'remove': {
       const leaving = b.dataset.id === S.uid;
       closeSheet();

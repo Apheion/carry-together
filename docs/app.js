@@ -38,7 +38,26 @@ async function q(p) { const { data, error } = await p; if (error) throw error; r
 
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('on'), 3000); }
 function sheet(html) { $('#sheet').innerHTML = html; $('#scrim').classList.add('on'); $('#sheet input, #sheet textarea, #sheet button')?.focus(); }
-function closeSheet() { $('#scrim').classList.remove('on'); }
+function closeSheet() { $('#scrim').classList.remove('on'); Draft.clear(); }
+// Unsaved text in Log time / Add cost / Update survives the screen refresh Android does when
+// light/dark mode changes (and any other reload). Kept for this app session only, cleared on close or save.
+const DRAFT_FORMS = { 'f-log': f => Sheets.log('', f.dataset.ask, f.dataset.kind), 'f-cost': () => Sheets.cost(), 'f-upd': () => Sheets.update() };
+const Draft = {
+  key: 'ct-draft',
+  save() {
+    const f = $('#scrim.on #sheet form'); if (!f || !DRAFT_FORMS[f.id]) return;
+    const vals = {}; f.querySelectorAll('input[id], textarea[id]').forEach(el => { vals[el.id] = el.value; });
+    try { sessionStorage.setItem(this.key, JSON.stringify({ form: f.id, ask: f.dataset.ask || '', kind: f.dataset.kind || '', circle: S.circleId, vals })); } catch {}
+  },
+  clear() { try { sessionStorage.removeItem(this.key); } catch {} },
+  restore() {
+    let d; try { d = JSON.parse(sessionStorage.getItem(this.key) || 'null'); } catch {}
+    if (!d || !DRAFT_FORMS[d.form] || d.circle !== S.circleId) return this.clear();
+    DRAFT_FORMS[d.form]({ dataset: { ask: d.ask, kind: d.kind } });
+    for (const [id, v] of Object.entries(d.vals)) { const el = document.getElementById(id); if (el) el.value = v; }
+  },
+};
+document.addEventListener('input', e => { if (e.target.closest('#sheet')) Draft.save(); });
 $('#scrim').addEventListener('click', e => { if (e.target.id === 'scrim') closeSheet(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
 function fail(e) { console.error(e); toast(e?.message?.includes('Failed to fetch') ? 'No connection. Try again in a moment.' : (e?.message || 'Something went wrong')); }
@@ -109,6 +128,7 @@ async function boot() {
     if (!S.circleId) return S.waiting.length ? viewWaiting() : viewStart();
     await loadData();
     render();
+    Draft.restore();
   } catch (e) { fail(e); viewError(); }
 }
 sb.auth.onAuthStateChange(ev => { if (ev === 'SIGNED_IN' && !S.uid) boot(); if (ev === 'SIGNED_OUT') { S.uid = null; S.d = null; boot(); } });

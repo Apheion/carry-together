@@ -233,6 +233,22 @@ async def t_dates(pw, br):
     check('logged date uses local time (Dec 16 evening in New York)', '1 hr · logged Dec 16' in txt, [l for l in txt.split('\n') if 'logged' in l][:3])
     await a.ctx.close()
 
+async def t_drafts(pw, br):
+    """Unsaved text in a form comes back after a reload (Android reloads the screen when light/dark mode changes)."""
+    a = await App(pw, br, me='dana', db=family()).open()
+    p = a.page
+    home = "document.querySelector('#screen h1') && !document.querySelector('#screen').innerText.includes('Loading')"
+    for act, tab, fid, typed in [('log', 'home', 'lw', 'TEST draft visit'), ('cost', 'money', 'ca', '12.34'), ('update', 'home', 'ub', 'TEST draft update')]:
+        await p.evaluate(f"location.hash = '#{tab}'"); await p.wait_for_timeout(200)
+        await p.click(f'#screen [data-a="{act}"]'); await p.fill(f'#{fid}', typed); await p.wait_for_timeout(100)
+        await p.reload(); await p.wait_for_function(home); await p.wait_for_timeout(400)
+        val = await p.evaluate(f"document.querySelector('#scrim.on #{fid}')?.value")
+        check(f'draft survives reload: {act} form reopens with the typed text', val == typed, val)
+        await p.click('#sheet [data-a="close"]'); await p.wait_for_timeout(100)
+        await p.reload(); await p.wait_for_function(home); await p.wait_for_timeout(400)
+        check(f'draft survives reload: {act} stays closed after Cancel', not await p.evaluate("document.querySelector('#scrim').classList.contains('on')"))
+    await a.close()
+
 async def t_layout(pw, br):
     """Nothing wider than the phone, and nav stays inside the screen, on every tab at 360px."""
     a = await App(pw, br, me='dana', db=family()).open()
@@ -258,7 +274,7 @@ async def t_layout(pw, br):
 async def main():
     async with async_playwright() as pw:
         br = await pw.chromium.launch(executable_path=CHROME)
-        tests = [lambda: t_reviewer(pw, br), lambda: t_sign_in(pw, br, False), lambda: t_sign_in(pw, br, True), lambda: t_join_by_paste(pw, br),
+        tests = [lambda: t_reviewer(pw, br), lambda: t_drafts(pw, br), lambda: t_sign_in(pw, br, False), lambda: t_sign_in(pw, br, True), lambda: t_join_by_paste(pw, br),
                  lambda: t_caregiver(pw, br), lambda: t_sibling_pays(pw, br, False), lambda: t_sibling_pays(pw, br, True),
                  lambda: t_claim(pw, br), lambda: t_android_extras(pw, br), lambda: t_stuck(pw, br), lambda: t_dates(pw, br), lambda: t_layout(pw, br)]
         for t in tests:

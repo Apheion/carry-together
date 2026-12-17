@@ -38,7 +38,7 @@ body{width:1024px;height:500px;background:#1E6B64;font-family:Inter,sans-serif;c
 h1{font:800 78px/1 H,Inter,sans-serif;letter-spacing:-2px}
 p{margin-top:22px;font:500 32px/1.3 Inter,sans-serif;color:#D6ECE8;max-width:560px}
 .tag{display:inline-block;margin-top:26px;font:600 22px Inter,sans-serif;color:#1C2B2D;background:#F0B06A;border-radius:999px;padding:10px 22px}
-</style></head><body><div class="icon">{sym}</div><div><h1>Carry Together</h1><p>Share the care of a parent with your siblings.</p><span class="tag">Asks · Shared costs · Updates · Records</span></div></body></html>"""
+</style></head><body><div class="icon">{sym}</div><div><h1>Carry Together</h1><p>Share the care of someone you love.</p><span class="tag">Asks · Shared costs · Updates · Records</span></div></body></html>"""
 
 async def main():
     OUT.mkdir(exist_ok=True)

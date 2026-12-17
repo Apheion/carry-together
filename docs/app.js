@@ -67,8 +67,8 @@ function fail(e) { console.error(e); toast(e?.message?.includes('Failed to fetch
 
 // Share text with siblings: native share sheet on phones, else a text message, else copy.
 function offerShare(title, text) {
-  sheet(`${'<h2 id="sheet-title">'+title+'</h2>'}<p class="m" style="margin:0">Carry Together doesn't send texts or notifications yet, so let your siblings know.</p>
-    <div class="pair"><button class="ghost" data-a="close">Skip</button><button class="btn" data-a="sharelink" data-text="${esc(text)}">Text my siblings</button></div>`);
+  sheet(`${'<h2 id="sheet-title">'+title+'</h2>'}<p class="m" style="margin:0">Carry Together doesn't send texts or notifications yet, so let your circle know.</p>
+    <div class="pair"><button class="ghost" data-a="close">Skip</button><button class="btn" data-a="sharelink" data-text="${esc(text)}">Text my circle</button></div>`);
 }
 async function shareText(text) {
   if (NATIVE) { try { await NShare.share({ text }); } catch {} return; }
@@ -148,7 +148,7 @@ function viewSignIn(sent) {
   const invited = !!store.get('ct-invite');
   bare(`<div class="center">
     <div class="brand">Carry Together</div>
-    <p style="margin:0">${invited ? 'You were invited to share the care of a parent with your family. Sign in to join.' : 'Share the care of a parent with your siblings: asks for help, shared costs, updates, and a record of who did what.'}</p>
+    <p style="margin:0">${invited ? 'You were invited to help care for someone. Sign in to join.' : 'Share the care of someone you love, a parent, friend or pet, with the people helping: asks for help, shared costs, updates, and a record of who did what.'}</p>
     ${sent ? `<div class="card done"><div class="t">Check your email</div><div class="m">We sent a sign-in code to ${esc(sent)}. ${NATIVE ? 'Type it below.' : 'Type it below, or tap the link in the email on this phone.'} No password needed.</div></div>
     <form id="f-code" class="card" data-email="${esc(sent)}"><div class="field"><label for="oc">Sign-in code</label><input id="oc" inputmode="numeric" autocomplete="one-time-code" required minlength="6" maxlength="8" pattern="[0-9]{6,8}" placeholder="123456"></div><button class="btn wide">Sign in</button></form>
     <button class="link" data-a="again">Use a different email</button>` :
@@ -175,13 +175,13 @@ function viewWaiting() {
 }
 
 function viewStart() {
-  bare(`<div class="center"><div class="brand">Start your family's circle</div>
-    <p style="margin:0" class="m">You'll be the caregiver. Next, you'll get one link to text your siblings.</p>
+  bare(`<div class="center"><div class="brand">Start a care circle</div>
+    <p style="margin:0" class="m">You'll be the caregiver. Next, you'll get one link to text to family, friends or anyone helping.</p>
     <form id="f-start" class="card">
       <div class="field"><label for="sn">Your first name</label><input id="sn" required maxlength="40" autocomplete="given-name"></div>
-      <div class="field"><label for="sc">Who are you caring for?</label><input id="sc" required maxlength="60" placeholder="Mom, Dad, Grandma Jo…"></div>
+      <div class="field"><label for="sc">Who are you caring for?</label><input id="sc" required maxlength="60" placeholder="Mom, Grandpa Jo, Sam, Archie the dog…"></div>
       <button class="btn wide">Create circle</button></form>
-    <div class="m" style="text-align:center">Already invited? ${NATIVE ? '<button class="link" data-a="pasteinvite">Paste the link your sibling sent you</button>' : 'Open the link your sibling sent you.'}</div>
+    <div class="m" style="text-align:center">Already invited? ${NATIVE ? '<button class="link" data-a="pasteinvite">Paste the invite link you were sent</button>' : 'Open the invite link you were sent.'}</div>
     <button class="link" data-a="signout">Sign out</button></div>`);
 }
 
@@ -221,7 +221,7 @@ const V = {
     const seen = u ? d.reads.filter(r => r.update_id === u.id && r.user_id !== u.author).map(r => plain(r.user_id)) : [];
     return `<div class="top"><div class="grow"><div class="eyebrow">Caring for ${esc(careFor())} · ${d.members.map(m => esc(m.display_name)).join(', ')}</div><h1>This week</h1></div><button class="btn" data-a="log">+ Log time</button></div>
     ${isCaregiver() ? d.pending.map(p => `<section class="card warm"><div class="t">${esc(p.display_name)} wants to join</div><div class="m">They opened your invite link and signed in as a new member. Only approve people you know.</div><div class="pair"><button class="ghost amb" data-a="decline" data-id="${p.user_id}">Decline</button><button class="btn amb" data-a="approve" data-id="${p.user_id}">Approve</button></div></section>`).join('') : ''}
-    ${d.members.length < 2 && !d.pending.length ? `<section class="card warm"><div class="t">Invite your siblings</div><div class="m">Carry Together works once your family is in. Send one link by text.</div><button class="btn amb wide" data-a="invite">Get the invite link</button></section>` : ''}
+    ${d.members.length < 2 && !d.pending.length ? `<section class="card warm"><div class="t">Invite your helpers</div><div class="m">Carry Together works once everyone helping is in. Send one link by text.</div><button class="btn amb wide" data-a="invite">Get the invite link</button></section>` : ''}
     <section class="card"><div class="head"><h2>Needs help</h2><a class="link" href="#asks">Ask for help</a></div>
       ${open.length ? open.map(a => `<div class="row"><div class="grow"><div class="t">${esc(a.title)}</div><div class="m">${esc(a.when_text || 'Any time')} · asked by ${esc(nm(a.created_by))}</div></div>${a.created_by === S.uid ? '' : `<button class="ghost" data-a="take" data-id="${a.id}">I'll do it</button>`}</div>`).join(hr) : '<div class="empty">Nothing open right now.</div>'}
     </section>
@@ -234,12 +234,12 @@ const V = {
     <section class="card"><div class="head"><h2>Latest update</h2><span class="m">${u ? esc(nm(u.author)) + ' · ' + ago(u.created_at) : ''}</span></div>
       ${u ? `<p style="margin:0;white-space:pre-line">${esc(u.body)}</p><div class="m">${seen.length ? 'Seen by ' + seen.map(esc).join(', ') : 'Not seen yet'}</div>` : '<div class="empty">Write one update instead of five texts.</div>'}
       <button class="ghost wide" data-a="update">Post an update to everyone</button></section>
-    <div class="pair"><button class="link" data-a="invite">Invite a sibling</button><button class="link" data-a="settings">Settings</button></div>`;
+    <div class="pair"><button class="link" data-a="invite">Invite someone</button><button class="link" data-a="settings">Settings</button></div>`;
   },
   asks() {
     const d = S.d, rep = d.asks.filter(a => a.weekly), open = d.asks.filter(a => !a.weekly && !a.taken_by && !a.done_at), taken = d.asks.filter(a => !a.weekly && a.taken_by && !a.done_at);
     return `<div class="grow"><div class="eyebrow">Caring for ${esc(careFor())}</div><h1>Asks</h1></div>
-    <form class="card" id="f-ask"><label for="at" style="font:700 17px Manrope,sans-serif;color:var(--ink)">Ask your siblings</label>
+    <form class="card" id="f-ask"><label for="at" style="font:700 17px Manrope,sans-serif;color:var(--ink)">Ask your circle</label>
       <input id="at" required maxlength="120" placeholder="e.g. Sit with ${esc(careFor())} Friday evening">
       <input id="aw" maxlength="60" placeholder="When (e.g. Fri 6:00 pm)" aria-label="When">
       <div class="seg" role="group" aria-label="How often"><button type="button" data-weekly="0" aria-pressed="${!S.weekly}">One time</button><button type="button" data-weekly="1" aria-pressed="${S.weekly}">Every week</button></div>
@@ -319,7 +319,7 @@ const Sheets = {
       ${field('cn', 'What it was for', 'required maxlength="80" placeholder="e.g. Pharmacy copays"')}
       ${field('ca', 'Amount ($)', 'type="number" min="0.01" step="0.01" inputmode="decimal" required')}
       ${field('cd', 'Date', `type="date" value="${todayISO()}" max="${todayISO()}" required`)}
-      <div class="m">Paid by you. Split evenly with ${others().map(o => esc(o.display_name)).join(' and ') || 'your siblings once they join'}.</div>
+      <div class="m">Paid by you. Split evenly with ${others().map(o => esc(o.display_name)).join(' and ') || 'everyone else once they join'}.</div>
       <div class="pair">${cancel}<button class="btn">Add cost</button></div></form>`);
   },
   update() {
@@ -330,7 +330,7 @@ const Sheets = {
     try {
       const inv = await q(sb.from('invites').insert({ circle_id: S.circleId, created_by: S.uid }).select().single());
       const link = `${appUrl()}?invite=${inv.token}`;
-      sheet(`${head('Invite a sibling')}<p style="margin:0">Text this link to your siblings. It works for 14 days and lets them join ${esc(careFor())}'s circle, free.</p>
+      sheet(`${head('Invite someone')}<p style="margin:0">Text this link to family, friends or anyone helping. It works for 14 days and lets them join ${esc(careFor())}'s circle, free.</p>
         <input readonly value="${esc(link)}" aria-label="Invite link" onclick="this.select()">
         <div class="pair"><button class="ghost" data-a="close">Done</button><button class="btn" data-a="sharelink" data-text="${esc(`Join me on Carry Together so we can share ${careFor()}'s care: ${link}`)}">Send by text</button></div>`);
     } catch (e) { fail(e); }
@@ -350,13 +350,13 @@ const Sheets = {
     const m = me(), h = m.pay_handles || {};
     sheet(`${head('Settings')}<form id="f-set" class="card" style="padding:0;border:0">
       ${field('sn2', 'Your name', `required maxlength="40" value="${esc(m.display_name)}"`)}
-      <div class="m">So siblings can pay you back. Leave blank any you don't use.</div>
+      <div class="m">So others in the circle can pay you back. Leave blank any you don't use.</div>
       ${field('hv', 'Venmo', `maxlength="40" placeholder="@your-name" value="${esc(h.Venmo || '')}"`)}
       ${field('hp', 'PayPal.me', `maxlength="60" placeholder="paypal.me/yourname" value="${esc(h.PayPal || '')}"`)}
       ${field('hc', 'Cash App', `maxlength="40" placeholder="$yourname" value="${esc(h['Cash App'] || '')}"`)}
       <div class="pair">${cancel}<button class="btn">Save</button></div></form>
       <div class="field"><label>People in this circle</label>
-      <div class="list">${S.d.members.map(p => `<div class="row"><div class="grow"><div class="t">${esc(p.display_name)}${p.user_id === S.uid ? ' (you)' : ''}</div><div class="m">${p.role === 'caregiver' ? 'Caregiver' : 'Sibling'}</div></div>${p.user_id === S.uid ? (isCaregiver() ? '' : `<button class="ghost amb" data-a="askleave">Leave</button>`) : (isCaregiver() ? `<button class="ghost amb" data-a="askremove" data-id="${p.user_id}">Remove</button>` : '')}</div>`).join('')}</div></div>
+      <div class="list">${S.d.members.map(p => `<div class="row"><div class="grow"><div class="t">${esc(p.display_name)}${p.user_id === S.uid ? ' (you)' : ''}</div><div class="m">${p.role === 'caregiver' ? 'Caregiver' : 'Helper'}</div></div>${p.user_id === S.uid ? (isCaregiver() ? '' : `<button class="ghost amb" data-a="askleave">Leave</button>`) : (isCaregiver() ? `<button class="ghost amb" data-a="askremove" data-id="${p.user_id}">Remove</button>` : '')}</div>`).join('')}</div></div>
       <div class="m">Signed in as ${esc(S.session.user.email)}</div>
       ${S.circles.length > 1 ? `<div class="field"><label>Switch circle</label>${S.circles.map(c => `<button class="ghost" data-a="switch" data-id="${c.circle_id}">${esc(c.circles?.care_for || 'Circle')}${c.circle_id === S.circleId ? ' (current)' : ''}</button>`).join('')}</div>` : ''}
       <div class="pair"><button class="link" data-a="signout">Sign out</button><a class="link" href="${PUBLIC_URL}privacy.html" target="_blank" rel="noopener">Privacy policy</a></div>
@@ -388,7 +388,7 @@ document.addEventListener('click', async e => {
         <p class="m" style="margin:0">This sends us an email from your phone so we know the request is really from you. <a class="link" href="${PUBLIC_URL}delete-account.html" target="_blank" rel="noopener">Details</a></p>
         <div class="pair"><button class="ghost" data-a="close">Cancel</button><a class="btn amb" style="display:flex;align-items:center;justify-content:center;text-decoration:none" href="${esc(mail)}">Email the request</a></div>`);
     }
-    case 'pasteinvite': return sheet(`${head('Paste your invite link')}<form id="f-paste" class="card" style="padding:0;border:0"><div class="field"><label for="pl">The link your sibling texted you</label><input id="pl" required autocomplete="off" placeholder="https://apheion.github.io/carry-together/?invite=…"></div><button class="btn wide">Continue</button></form>`);
+    case 'pasteinvite': return sheet(`${head('Paste your invite link')}<form id="f-paste" class="card" style="padding:0;border:0"><div class="field"><label for="pl">The invite link you were sent</label><input id="pl" required autocomplete="off" placeholder="https://apheion.github.io/carry-together/?invite=…"></div><button class="btn wide">Continue</button></form>`);
     case 'signout': closeSheet(); store.set('ct-tab', null); await sb.auth.signOut(); store.set('ct-circle', null); return;
     case 'noinvite': store.set('ct-invite', null); return boot();
     case 'switch': store.set('ct-circle', b.dataset.id); closeSheet(); S.circleId = b.dataset.id; return act(async () => {}, 'Switched circle');

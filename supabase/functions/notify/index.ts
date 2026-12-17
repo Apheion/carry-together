@@ -8,6 +8,8 @@
 // Either may be missing: that kind of device is simply skipped.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import webpush from 'npm:web-push@3.6.7';
+import { Buffer } from 'node:buffer';
+import { createECDH } from 'node:crypto';
 
 const VAPID_PUBLIC_KEY = 'BDi_IZBSCkbLnKqGQp0epOsvXnLPHbOZ5WCuLRQsJEAmqLp0OWGiE63NXXXUXcUBZaX9Cvr6x67_yy5aeB6hXho';   // must match docs/config.js
 const APP_URL = 'https://apheion.github.io/carry-together/';
@@ -102,7 +104,7 @@ async function sendFcm(sa: any, token: string, m: Msg): Promise<'ok' | 'gone' | 
   });
   if (r.ok) return 'ok';
   const t = await r.text();
-  return r.status === 404 || /UNREGISTERED|INVALID_ARGUMENT.*token/i.test(t) ? 'gone' : (console.error('fcm', r.status, t), 'error');
+  return r.status === 404 || /UNREGISTERED|not a valid FCM registration token/i.test(t) ? 'gone' : (console.error('fcm', r.status, t), 'error');
 }
 
 // ---- Web Push (browser / home-screen web app) ----
@@ -116,7 +118,30 @@ async function sendWeb(sub: string, m: Msg): Promise<'ok' | 'gone' | 'error'> {
   }
 }
 
+// The VAPID private key is 43 base64url characters. Whatever was pasted around it (a label, quotes, spaces),
+// use the 43-character stretch whose public half matches the app's public key.
+function vapidKey(): string | null {
+  const raw = Deno.env.get('VAPID_PRIVATE_KEY') || '';
+  for (const run of raw.match(/[A-Za-z0-9_-]{43,}/g) || [])
+    for (let i = 0; i + 43 <= run.length; i++) {
+      const k = run.slice(i, i + 43);
+      try { const e = createECDH('prime256v1'); e.setPrivateKey(Buffer.from(k, 'base64url')); if (e.getPublicKey().toString('base64url') === VAPID_PUBLIC_KEY) return k; } catch { /* not a key */ }
+    }
+  return null;
+}
+
+// GET /notify?check=1: says whether the secrets are usable, without revealing them
+async function selfCheck() {
+  const out: Record<string, unknown> = {};
+  try { const sa = JSON.parse((Deno.env.get('FCM_SERVICE_ACCOUNT') || '').trim()); out.fcmProject = sa.project_id; await fcmAccess(sa); out.fcmAuth = 'ok'; }
+  catch (e) { out.fcmAuth = 'failed: ' + String(e).slice(0, 120); }
+  out.vapidSecretLength = (Deno.env.get('VAPID_PRIVATE_KEY') || '').length;
+  out.vapidMatchesApp = !!vapidKey();
+  return out;
+}
+
 Deno.serve(async (req) => {
+  if (req.method === 'GET' && new URL(req.url).searchParams.get('check')) return Response.json(await selfCheck());
   if (req.method !== 'POST') return new Response('ok');
   let p: any; try { p = await req.json(); } catch { return new Response('bad request', { status: 400 }); }
   const { table, event, id = null, circle_id, user_id = null } = p || {};
@@ -128,14 +153,21 @@ Deno.serve(async (req) => {
   if (dup) return Response.json({ sent: 0, duplicate: true });
 
   const { data: subs } = await db.from('push_subs').select('id, kind, token').in('user_id', msg.to);
-  const saRaw = Deno.env.get('FCM_SERVICE_ACCOUNT'), vapid = Deno.env.get('VAPID_PRIVATE_KEY');
-  const sa = saRaw ? JSON.parse(saRaw) : null;
-  if (vapid) webpush.setVapidDetails('mailto:david@fieldvectorhq.com', VAPID_PUBLIC_KEY, vapid);
-  let sent = 0; const gone: string[] = [];
+  let sa: any = null, vapid = false;
+  try { const raw = Deno.env.get('FCM_SERVICE_ACCOUNT'); if (raw) sa = JSON.parse(raw.trim()); } catch (e) { console.error('FCM_SERVICE_ACCOUNT is not valid JSON', String(e)); }
+  try {
+    const key = vapidKey();
+    if (key) { webpush.setVapidDetails('mailto:david@fieldvectorhq.com', VAPID_PUBLIC_KEY, key); vapid = true; }
+    else console.error('VAPID_PRIVATE_KEY missing or does not match the app public key');
+  } catch (e) { console.error('VAPID_PRIVATE_KEY rejected', String(e)); }
+  let sent = 0; const gone: string[] = [], results: string[] = [];
   await Promise.all((subs || []).map(async (s) => {
-    const r = s.kind === 'fcm' ? (sa ? await sendFcm(sa, s.token, msg) : 'error') : (vapid ? await sendWeb(s.token, msg) : 'error');
+    let r: 'ok' | 'gone' | 'error' = 'error';
+    try { r = s.kind === 'fcm' ? (sa ? await sendFcm(sa, s.token, msg) : 'error') : (vapid ? await sendWeb(s.token, msg) : 'error'); }
+    catch (e) { console.error('send', s.kind, String(e)); }
     if (r === 'ok') sent++; if (r === 'gone') gone.push(s.id);
+    results.push(`${s.kind}:${r}`);
   }));
   if (gone.length) await db.from('push_subs').delete().in('id', gone);
-  return Response.json({ sent, devices: subs?.length || 0, removed: gone.length });
+  return Response.json({ sent, devices: subs?.length || 0, removed: gone.length, results });
 });

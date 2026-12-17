@@ -242,6 +242,17 @@ async def t_layout(pw, br):
         await p.evaluate(f"location.hash = '#{tab}'"); await p.wait_for_timeout(150)
         over = await p.evaluate("[...document.querySelectorAll('#screen *')].filter(e => e.getBoundingClientRect().right > innerWidth + 1).map(e => e.className || e.tagName).slice(0,5)")
         check(f'layout 360px: nothing spills sideways on {tab}', not over, over)
+    # Record summary cards: three across normally; one column, nothing cut off, at a Samsung max-zoom size
+    await p.evaluate("location.hash = '#record'"); await p.wait_for_timeout(150)
+    fit = "[...document.querySelectorAll('.stats b')].every(b => b.scrollWidth <= b.clientWidth + 1)"
+    cols = "getComputedStyle(document.querySelector('.stats')).gridTemplateColumns.split(' ').length"
+    check('summary cards: three across at normal size, numbers fit', await p.evaluate(cols) == 3 and await p.evaluate(fit), await p.evaluate(cols))
+    await p.set_viewport_size({'width': 320, 'height': 690})
+    await p.add_style_tag(content='.stats b{font-size:40px!important}.stats .m{font-size:28px!important}')
+    await p.evaluate("dispatchEvent(new Event('resize'))"); await p.wait_for_timeout(100)
+    check('summary cards: one column and numbers fit at max font + max screen zoom', await p.evaluate(cols) == 1 and await p.evaluate(fit), await p.evaluate(cols))
+    await p.evaluate("location.hash = '#home'"); await p.wait_for_timeout(100); await p.evaluate("location.hash = '#record'"); await p.wait_for_timeout(150)
+    check('summary cards: stay stacked after leaving and returning to Record', await p.evaluate(cols) == 1, await p.evaluate(cols))
     await a.close()
 
 async def main():

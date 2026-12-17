@@ -167,7 +167,18 @@ function render() {
   $('#screen').innerHTML = V[r]();
   document.querySelectorAll('#nav a').forEach(a => a.dataset.r === r ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   if (r === 'home') markRead();
+  fitStats();
 }
+// Summary cards: three across when they fit, one column when a number would overflow its card
+// (measured, because Android's text zoom and Samsung screen zoom don't scale CSS sizes predictably).
+function fitStats() {
+  document.querySelectorAll('.stats').forEach(st => {
+    st.classList.remove('stack');
+    const tight = [...st.querySelectorAll('b')].some(b => b.scrollWidth > b.clientWidth + 1);
+    if (tight) st.classList.add('stack');
+  });
+}
+window.addEventListener('resize', fitStats);
 window.addEventListener('hashchange', () => { if (S.d) { render(); $('#screen').scrollTop = 0; } });
 document.addEventListener('visibilitychange', async () => { if (document.visibilityState === 'visible' && S.d) { try { await loadData(); render(); } catch {} } });
 

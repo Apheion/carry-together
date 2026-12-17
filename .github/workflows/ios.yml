@@ -72,9 +72,31 @@ jobs:
           P8: ${{ secrets.ASC_KEY_P8 }}
         run: |
           mkdir -p "$RUNNER_TEMP/asc"
-          printf '%s\n' "$P8" > "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8"
-          grep -q 'BEGIN PRIVATE KEY' "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8" || { echo "ASC_KEY_P8 doesn't look like a .p8 key"; exit 1; }
-          echo "KEY_PATH=$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8" >> "$GITHUB_ENV"
+          OUT="$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8"
+          # Accept the .p8 however it was pasted: whole file, body only (no BEGIN/END lines), or base64 of the file.
+          # Prints only lengths and shape, never the key.
+          python3 - "$OUT" <<'PY'
+          import base64, os, re, sys, subprocess
+          raw = os.environ["P8"].strip().replace("\r", "")
+          print("secret length:", len(raw), "| has BEGIN line:", "BEGIN" in raw)
+          def wrap(body):
+              body = re.sub(r"[^A-Za-z0-9+/=]", "", body)
+              return "-----BEGIN PRIVATE KEY-----\n" + "\n".join(body[i:i+64] for i in range(0, len(body), 64)) + "\n-----END PRIVATE KEY-----\n"
+          if "BEGIN" in raw:
+              body = re.sub(r"-----[^-]+-----", "", raw)
+          else:
+              body = raw
+              try:  # base64 of the whole .p8 file?
+                  dec = base64.b64decode(re.sub(r"\s", "", raw), validate=False).decode("ascii")
+                  if "BEGIN PRIVATE KEY" in dec: body = re.sub(r"-----[^-]+-----", "", dec)
+              except Exception: pass
+          pem = wrap(body)
+          open(sys.argv[1], "w").write(pem)
+          ok = subprocess.run(["openssl", "pkey", "-in", sys.argv[1], "-noout"], capture_output=True).returncode == 0
+          print("key body length:", len(re.sub(r"[^A-Za-z0-9+/=]", "", body)), "| parses as a private key:", ok)
+          if not ok: sys.exit("ASC_KEY_P8 isn't a usable .p8 key. Paste the whole AuthKey_" + os.environ["ASC_KEY_ID"] + ".p8 file into the secret.")
+          PY
+          echo "KEY_PATH=$OUT" >> "$GITHUB_ENV"
 
       - name: Build (unsigned check, when there is no key yet)
         if: env.HAS_KEY != 'true'

@@ -29,7 +29,9 @@ const pad = n => String(n).padStart(2, '0');
 const todayISO = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 const thisMonth = () => todayISO().slice(0, 7);
 const monthName = () => new Date().toLocaleDateString('en-US', { month: 'long' });
-const short = iso => { const [y, m, d] = iso.slice(0, 10).split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); };
+// Plain dates ("2026-12-16") are calendar days; full timestamps are shown in the phone's own time zone.
+const localISO = v => { if (String(v).length <= 10) return String(v); const d = new Date(v); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const short = iso => { const [y, m, d] = localISO(iso).split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); };
 const ago = ts => { const s = (Date.now() - new Date(ts)) / 1000; if (s < 90) return 'just now'; if (s < 3600) return Math.round(s / 60) + 'm ago'; if (s < 86400) return Math.round(s / 3600) + 'h ago'; return short(ts); };
 const store = { get(k) { try { return localStorage.getItem(k) } catch { return null } }, set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v) } catch {} } };
 async function q(p) { const { data, error } = await p; if (error) throw error; return data; }
@@ -248,9 +250,9 @@ const V = {
 function recordItems(m) {
   const d = S.d;
   return [
-    ...d.entries.filter(e => e.user_id === m).map(e => ({ date: e.entry_date, what: e.what, meta: [e.hours ? +e.hours + ' hrs' : '', e.miles ? +e.miles + ' mi' : '', 'logged ' + short(e.created_at)].filter(Boolean).join(' · '), hours: e.hours, miles: e.miles, amount: '' })),
+    ...d.entries.filter(e => e.user_id === m).map(e => ({ date: e.entry_date, what: e.what, meta: [e.hours ? +e.hours + (+e.hours === 1 ? ' hr' : ' hrs') : '', e.miles ? +e.miles + ' mi' : '', 'logged ' + short(e.created_at)].filter(Boolean).join(' · '), hours: e.hours, miles: e.miles, amount: '' })),
     ...d.costs.filter(c => c.paid_by === m).map(c => ({ date: c.spent_on, what: c.name, meta: usd(c.amount_cents) + ' shared cost', hours: '', miles: '', amount: (c.amount_cents / 100).toFixed(2) })),
-    ...d.payments.filter(p => p.status === 'confirmed' && (p.from_user === m || p.to_user === m)).map(p => ({ date: (p.confirmed_at || p.created_at).slice(0, 10), what: p.from_user === m ? 'Repaid ' + plain(p.to_user) : 'Repaid by ' + plain(p.from_user), meta: usd(p.amount_cents) + ' · ' + p.via, hours: '', miles: '', amount: ((p.from_user === m ? -1 : 1) * p.amount_cents / 100).toFixed(2) }))
+    ...d.payments.filter(p => p.status === 'confirmed' && (p.from_user === m || p.to_user === m)).map(p => ({ date: localISO(p.confirmed_at || p.created_at), what: p.from_user === m ? 'Repaid ' + plain(p.to_user) : 'Repaid by ' + plain(p.from_user), meta: usd(p.amount_cents) + ' · ' + p.via, hours: '', miles: '', amount: ((p.from_user === m ? -1 : 1) * p.amount_cents / 100).toFixed(2) }))
   ].sort((a, b) => b.date.localeCompare(a.date));
 }
 
@@ -490,13 +492,15 @@ boot();
 /* ---------- Android status bar: light icons on dark theme, dark icons on light ---------- */
 if (NATIVE) {
   const dark = matchMedia('(prefers-color-scheme: dark)');
-  const setBars = () => CAP.nativePromise('SystemBars', 'setStyle', { style: dark.matches ? 'DARK' : 'LIGHT' }).catch(() => {});
+  const setBars = () => { const style = dark.matches ? 'DARK' : 'LIGHT';
+    for (const bar of [undefined, 'StatusBar', 'NavigationBar']) CAP.nativePromise('SystemBars', 'setStyle', bar ? { style, bar } : { style }).catch(() => {}); };
   setBars(); dark.addEventListener?.('change', setBars);
 }
 
 /* ---------- Android back button ---------- */
 if (NATIVE) NApp.addListener('backButton', ({ canGoBack }) => {
   if ($('#scrim').classList.contains('on')) return closeSheet();
-  if (canGoBack) return history.back();
+  if (S.d && route() !== 'home') return location.replace('#home');   // bottom-nav apps: Back from a tab goes Home
+  if (!S.d && canGoBack) return history.back();                      // sign-in / join screens
   NApp.exitApp();
 });

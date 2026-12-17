@@ -184,8 +184,10 @@ async def t_android_extras(pw, br):
     await p.evaluate('window.__native.back({canGoBack: true})')
     await p.wait_for_timeout(300)
     check('android: back returns to previous screen', 'This week' in await a.text())
-    await p.evaluate('window.__native.back({canGoBack: false})')
-    check('android: back on first screen exits app', await p.evaluate('window.__native.exited'))
+    await p.click('[data-a=settings]'); await p.wait_for_selector('#scrim.on'); await p.click('#sheet [data-a=close]')
+    await p.click('nav a[href="#home"]')
+    await p.evaluate('window.__native.back({canGoBack: true})')
+    check('android: back on Home exits even with history (no extra press)', await p.evaluate('window.__native.exited'))
     # export via share
     await p.click('nav a[href="#record"]'); await p.click('[data-a=export]')
     await p.wait_for_function('window.__native.shared.length > 1')
@@ -218,6 +220,19 @@ async def t_stuck(pw, br):
     check('startup failure shows Try again instead of endless Loading', 'Try again' in await a.text())
     await a.ctx.close()
 
+async def t_dates(pw, br):
+    """Logged-at stamps show the phone's local day, not the UTC day; one hour reads "1 hr"."""
+    db = family()
+    db['entries'].append(dict(id='e9', circle_id='c1', user_id='dana', what='Late visit', hours=1, miles=None, entry_date='2026-12-16', created_at='2026-12-17T01:38:00Z'))
+    a = App(pw, br, me='dana', db=db)
+    a.ctx = await br.new_context(viewport={'width': 390, 'height': 844}, timezone_id='America/New_York')
+    await a.ctx.route('**/*', route); a.page = await a.ctx.new_page()
+    await a.page.add_init_script(f'window.__FAKE = {__import__("json").dumps({"me": "dana", "db": db})};')
+    await a.page.goto(APP + 'index.html#record'); await a.page.wait_for_function("document.querySelector('#screen h1')?.innerText === 'Record'")
+    txt = await a.text()
+    check('logged date uses local time (Dec 16 evening in New York)', '1 hr · logged Dec 16' in txt, [l for l in txt.split('\n') if 'logged' in l][:3])
+    await a.ctx.close()
+
 async def t_layout(pw, br):
     """Nothing wider than the phone, and nav stays inside the screen, on every tab at 360px."""
     a = await App(pw, br, me='dana', db=family()).open()
@@ -234,7 +249,7 @@ async def main():
         br = await pw.chromium.launch(executable_path=CHROME)
         tests = [lambda: t_reviewer(pw, br), lambda: t_sign_in(pw, br, False), lambda: t_sign_in(pw, br, True), lambda: t_join_by_paste(pw, br),
                  lambda: t_caregiver(pw, br), lambda: t_sibling_pays(pw, br, False), lambda: t_sibling_pays(pw, br, True),
-                 lambda: t_claim(pw, br), lambda: t_android_extras(pw, br), lambda: t_stuck(pw, br), lambda: t_layout(pw, br)]
+                 lambda: t_claim(pw, br), lambda: t_android_extras(pw, br), lambda: t_stuck(pw, br), lambda: t_dates(pw, br), lambda: t_layout(pw, br)]
         for t in tests:
             try: await t()
             except Exception as e: RESULTS.append((f'CRASH in test', False, traceback.format_exc(limit=3)))

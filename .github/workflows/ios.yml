@@ -1,0 +1,122 @@
+# Builds the iPhone app from the web app in docs/ and uploads it to TestFlight.
+# Like Android, the ios/ project is generated fresh on every run, so nothing iOS-specific lives in the repo.
+#
+# Signing and upload use an App Store Connect API key (Admin), so no Apple password or Mac is needed:
+#   ASC_KEY_P8  repo secret: contents of AuthKey_<id>.p8
+#   key ID and issuer ID below are identifiers, not secrets.
+# Xcode's automatic signing creates the distribution certificate and profile in the Apple account as needed.
+#
+# Push notifications on iPhone come later (they need an APNs key in Firebase), so this build leaves the
+# push plugin out; the app then never offers notifications on iPhone.
+name: iOS build
+
+on:
+  push:
+    branches: [main]
+    paths: ['docs/**', 'assets/**', 'capacitor.config.json', 'package.json', '.github/workflows/ios.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: ios-build
+  cancel-in-progress: true
+
+env:
+  TEAM_ID: 6AXXCV3SAN
+  ASC_KEY_ID: JB2GG5Q94X
+  ASC_ISSUER_ID: 864597e8-9d85-4285-b001-c8e92d25e383
+  BUNDLE_ID: com.fieldvectorhq.carrytogether
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      BUILD_NUMBER: ${{ github.run_number }}
+      VERSION_NAME: 0.1.${{ github.run_number }}
+      HAS_KEY: ${{ secrets.ASC_KEY_P8 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Xcode version
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
+          xcodebuild -version
+
+      - name: Install Capacitor (iOS, without push for now)
+        run: |
+          npm install --no-audit --no-fund
+          npm install --no-audit --no-fund @capacitor/ios@^8.0.0
+          npm uninstall --no-audit --no-fund @capacitor/push-notifications @capacitor/android
+
+      - name: Generate the iOS project
+        run: |
+          npx cap add ios
+          npx capacitor-assets generate --ios
+          npx cap sync ios
+          PL=ios/App/App/Info.plist
+          # No custom encryption: skips the export-compliance question on every TestFlight build
+          /usr/libexec/PlistBuddy -c "Add :ITSAppUsesNonExemptEncryption bool false" "$PL"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName Carry Together" "$PL" || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string Carry Together" "$PL"
+          # Pay-back links open Venmo, PayPal and Cash App
+          /usr/libexec/PlistBuddy -c "Add :LSApplicationQueriesSchemes array" "$PL"
+          for s in venmo paypal cashme; do /usr/libexec/PlistBuddy -c "Add :LSApplicationQueriesSchemes: string $s" "$PL"; done
+          plutil -lint "$PL"
+
+      - name: API key
+        if: env.HAS_KEY == 'true'
+        env:
+          P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/asc"
+          printf '%s\n' "$P8" > "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8"
+          grep -q 'BEGIN PRIVATE KEY' "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8" || { echo "ASC_KEY_P8 doesn't look like a .p8 key"; exit 1; }
+          echo "KEY_PATH=$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8" >> "$GITHUB_ENV"
+
+      - name: Build (unsigned check, when there is no key yet)
+        if: env.HAS_KEY != 'true'
+        run: |
+          set -o pipefail
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
+            -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO \
+            MARKETING_VERSION="$VERSION_NAME" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" build | tail -20
+
+      - name: Archive (signed)
+        if: env.HAS_KEY == 'true'
+        run: |
+          set -o pipefail
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            DEVELOPMENT_TEAM="$TEAM_ID" CODE_SIGN_STYLE=Automatic PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" \
+            MARKETING_VERSION="$VERSION_NAME" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            archive | tail -40
+
+      - name: Upload to TestFlight
+        if: env.HAS_KEY == 'true'
+        run: |
+          set -o pipefail
+          cat > "$RUNNER_TEMP/export.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>${TEAM_ID}</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict></plist>
+          PLIST
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/export.plist" -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" | tail -40
+          echo "Uploaded $VERSION_NAME ($BUILD_NUMBER) to App Store Connect. It appears in TestFlight after Apple finishes processing (usually 5-30 minutes)."
+
+      - name: Remove the API key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/asc"

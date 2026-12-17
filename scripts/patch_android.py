@@ -29,6 +29,7 @@ for act in acts:
     act.write_text(f'''package {pkg};
 
 import android.content.res.Configuration;
+import android.util.Log;
 import androidx.core.view.WindowCompat;
 import com.getcapacitor.BridgeActivity;
 
@@ -36,6 +37,7 @@ public class MainActivity extends BridgeActivity {{
     private void syncNavBar() {{
         boolean night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
         WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView()).setAppearanceLightNavigationBars(!night);
+        Log.i("CTBars", "night=" + night + " lightNavIcons=" + !night);
     }}
 
     private void syncSoon() {{
@@ -60,3 +62,13 @@ public class MainActivity extends BridgeActivity {{
     print('patched', act)
 if not acts:
     sys.exit('MainActivity.java not found')
+
+# Let Android recreate the screen when light/dark mode changes (like a fresh start, which tests show is
+# always right) instead of Capacitor handling the change in place, which left the navigation icons dim.
+manifest = res.parent / 'AndroidManifest.xml'
+m = manifest.read_text()
+m2 = re.sub(r'(android:configChanges="[^"]*?)\|?uiMode', r'\1', m)
+if m2 == m and 'uiMode' in m:
+    sys.exit('could not remove uiMode from configChanges')
+manifest.write_text(m2)
+print('manifest configChanges:', re.search(r'android:configChanges="([^"]*)"', m2).group(1) if 'configChanges' in m2 else 'none')

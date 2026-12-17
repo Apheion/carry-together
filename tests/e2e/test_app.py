@@ -234,19 +234,39 @@ async def t_dates(pw, br):
     await a.ctx.close()
 
 async def t_drafts(pw, br):
-    """Unsaved text in a form comes back after a reload (Android reloads the screen when light/dark mode changes)."""
+    """Unsaved form text and the open tab survive Android's light/dark refresh, which starts a NEW web view:
+    sessionStorage is empty and the page opens at the start URL with no #tab."""
     a = await App(pw, br, me='dana', db=family()).open()
     p = a.page
     home = "document.querySelector('#screen h1') && !document.querySelector('#screen').innerText.includes('Loading')"
+    async def fresh_webview():
+        await p.evaluate("sessionStorage.clear(); location.replace(location.pathname)")
+        await p.wait_for_timeout(300); await p.wait_for_function(home); await p.wait_for_timeout(400)
     for act, tab, fid, typed in [('log', 'home', 'lw', 'TEST draft visit'), ('cost', 'money', 'ca', '12.34'), ('update', 'home', 'ub', 'TEST draft update')]:
         await p.evaluate(f"location.hash = '#{tab}'"); await p.wait_for_timeout(200)
         await p.click(f'#screen [data-a="{act}"]'); await p.fill(f'#{fid}', typed); await p.wait_for_timeout(100)
-        await p.reload(); await p.wait_for_function(home); await p.wait_for_timeout(400)
+        await fresh_webview()
         val = await p.evaluate(f"document.querySelector('#scrim.on #{fid}')?.value")
-        check(f'draft survives reload: {act} form reopens with the typed text', val == typed, val)
+        check(f'draft survives a fresh web view: {act} form reopens with the typed text', val == typed, val)
+        check(f'draft survives a fresh web view: {act} reopens on the {tab} tab', await p.evaluate("location.hash") == '#' + tab, await p.evaluate("location.hash"))
         await p.click('#sheet [data-a="close"]'); await p.wait_for_timeout(100)
-        await p.reload(); await p.wait_for_function(home); await p.wait_for_timeout(400)
-        check(f'draft survives reload: {act} stays closed after Cancel', not await p.evaluate("document.querySelector('#scrim').classList.contains('on')"))
+        await fresh_webview()
+        check(f'draft survives a fresh web view: {act} stays closed after Cancel', not await p.evaluate("document.querySelector('#scrim').classList.contains('on')"))
+    # tap outside closes and forgets the draft
+    await p.evaluate("location.hash = '#home'"); await p.wait_for_timeout(200)
+    await p.click('#screen [data-a="log"]'); await p.fill('#lw', 'TEST dismissed'); await p.mouse.click(5, 5); await p.wait_for_timeout(100)
+    await fresh_webview()
+    check('draft: tapping outside the form forgets it', not await p.evaluate("document.querySelector('#scrim').classList.contains('on')"))
+    # the open tab alone (no form) also comes back
+    await p.evaluate("location.hash = '#record'"); await p.wait_for_timeout(200)
+    await fresh_webview()
+    check('fresh web view returns to the tab that was open (Record)', await p.evaluate("location.hash") == '#record', await p.evaluate("location.hash"))
+    # an old draft (over 30 minutes) is not brought back
+    await p.evaluate("location.hash = '#home'"); await p.wait_for_timeout(200)
+    await p.click('#screen [data-a="log"]'); await p.fill('#lw', 'TEST old'); await p.wait_for_timeout(100)
+    await p.evaluate("const d = JSON.parse(localStorage.getItem('ct-draft')); d.at -= 31 * 60e3; localStorage.setItem('ct-draft', JSON.stringify(d))")
+    await fresh_webview()
+    check('draft older than 30 minutes is not brought back', not await p.evaluate("document.querySelector('#scrim').classList.contains('on')"))
     await a.close()
 
 async def t_layout(pw, br):

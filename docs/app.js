@@ -40,19 +40,22 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.ad
 function sheet(html) { $('#sheet').innerHTML = html; $('#scrim').classList.add('on'); $('#sheet input, #sheet textarea, #sheet button')?.focus(); }
 function closeSheet() { $('#scrim').classList.remove('on'); Draft.clear(); }
 // Unsaved text in Log time / Add cost / Update survives the screen refresh Android does when
-// light/dark mode changes (and any other reload). Kept for this app session only, cleared on close or save.
+// light/dark mode changes. That refresh starts a new web view (sessionStorage is empty, the page opens at
+// the start URL), so the draft and the open tab go in localStorage and only count for 30 minutes.
+// Cleared on Cancel, tap-outside, Back or save.
 const DRAFT_FORMS = { 'f-log': f => Sheets.log('', f.dataset.ask, f.dataset.kind), 'f-cost': () => Sheets.cost(), 'f-upd': () => Sheets.update() };
 const Draft = {
   key: 'ct-draft',
   save() {
     const f = $('#scrim.on #sheet form'); if (!f || !DRAFT_FORMS[f.id]) return;
     const vals = {}; f.querySelectorAll('input[id], textarea[id]').forEach(el => { vals[el.id] = el.value; });
-    try { sessionStorage.setItem(this.key, JSON.stringify({ form: f.id, ask: f.dataset.ask || '', kind: f.dataset.kind || '', circle: S.circleId, vals })); } catch {}
+    store.set(this.key, JSON.stringify({ form: f.id, ask: f.dataset.ask || '', kind: f.dataset.kind || '', circle: S.circleId, uid: S.uid, tab: route(), at: Date.now(), vals }));
   },
-  clear() { try { sessionStorage.removeItem(this.key); } catch {} },
+  clear() { store.set(this.key, null); },
   restore() {
-    let d; try { d = JSON.parse(sessionStorage.getItem(this.key) || 'null'); } catch {}
-    if (!d || !DRAFT_FORMS[d.form] || d.circle !== S.circleId) return this.clear();
+    let d; try { d = JSON.parse(store.get(this.key) || 'null'); } catch {}
+    if (!d || !DRAFT_FORMS[d.form] || d.circle !== S.circleId || d.uid !== S.uid || Date.now() - d.at > 30 * 60e3) return this.clear();
+    if (d.tab && route() !== d.tab) { history.replaceState(null, '', '#' + d.tab); render(); }
     DRAFT_FORMS[d.form]({ dataset: { ask: d.ask, kind: d.kind } });
     for (const [id, v] of Object.entries(d.vals)) { const el = document.getElementById(id); if (el) el.value = v; }
   },
@@ -127,6 +130,10 @@ async function boot() {
     await loadCircles();
     if (!S.circleId) return S.waiting.length ? viewWaiting() : viewStart();
     await loadData();
+    if (!location.hash || location.hash === '#') {  // fresh web view after Android's light/dark refresh: back to the same tab
+      let t; try { t = JSON.parse(store.get('ct-tab') || 'null'); } catch {}
+      if (t && V[t.tab] && Date.now() - t.at < 60e3) history.replaceState(null, '', '#' + t.tab);
+    }
     render();
     Draft.restore();
   } catch (e) { fail(e); viewError(); }
@@ -183,6 +190,7 @@ const route = () => { const r = (location.hash || '#home').slice(1); return V[r]
 function render() {
   if (!S.d) return;
   const r = route();
+  store.set('ct-tab', JSON.stringify({ tab: r, at: Date.now() }));
   $('#nav').hidden = false;
   $('#screen').innerHTML = V[r]();
   document.querySelectorAll('#nav a').forEach(a => a.dataset.r === r ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
@@ -381,7 +389,7 @@ document.addEventListener('click', async e => {
         <div class="pair"><button class="ghost" data-a="close">Cancel</button><a class="btn amb" style="display:flex;align-items:center;justify-content:center;text-decoration:none" href="${esc(mail)}">Email the request</a></div>`);
     }
     case 'pasteinvite': return sheet(`${head('Paste your invite link')}<form id="f-paste" class="card" style="padding:0;border:0"><div class="field"><label for="pl">The link your sibling texted you</label><input id="pl" required autocomplete="off" placeholder="https://apheion.github.io/carry-together/?invite=…"></div><button class="btn wide">Continue</button></form>`);
-    case 'signout': closeSheet(); await sb.auth.signOut(); store.set('ct-circle', null); return;
+    case 'signout': closeSheet(); store.set('ct-tab', null); await sb.auth.signOut(); store.set('ct-circle', null); return;
     case 'noinvite': store.set('ct-invite', null); return boot();
     case 'switch': store.set('ct-circle', b.dataset.id); closeSheet(); S.circleId = b.dataset.id; return act(async () => {}, 'Switched circle');
     case 'log': return Sheets.log();

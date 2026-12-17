@@ -238,7 +238,7 @@ const V = {
     const items = recordItems(m);
     return `<div class="grow"><div class="eyebrow">Caring for ${esc(careFor())}</div><h1>Record</h1></div>
     <div class="seg" role="group" aria-label="Whose record">${d.members.map(x => `<button data-rec="${x.user_id}" aria-pressed="${x.user_id === m}">${esc(x.display_name)}</button>`).join('')}</div>
-    <div class="stats"><div><b>${+hrs.toFixed(1)}</b><span class="m">hours</span></div><div><b>${ent.filter(e => e.entry_date.startsWith(ym)).length}</b><span class="m">visits</span></div><div><b>${usd(paidMonth)}</b><span class="m">spent</span></div></div>
+    <div class="stats"><div><b>${+hrs.toFixed(1)}</b><span class="m">hours</span></div><div><b>${ent.filter(e => e.entry_date.startsWith(ym)).length}</b><span class="m">visits</span></div><div><b>${usd(Math.round(paidMonth / 100) * 100)}</b><span class="m">spent</span></div></div>
     <div class="m" style="margin-top:-6px">${monthName()} · entries can't be edited or deleted, so the record stays trustworthy</div>
     <h2>Log</h2>
     <div class="list">${items.map(e => `<div class="row" style="align-items:flex-start"><div style="width:52px;flex:none;font-size:13px;font-weight:600;color:var(--teal)">${short(e.date)}</div><div class="grow"><div class="t">${esc(e.what)}</div><div class="m">${esc(e.meta)}</div></div></div>`).join('') || '<div class="empty">Nothing logged yet</div>'}</div>
@@ -493,7 +493,8 @@ boot();
 if (NATIVE) {
   const dark = matchMedia('(prefers-color-scheme: dark)');
   const setBars = () => { const style = dark.matches ? 'DARK' : 'LIGHT';
-    for (const bar of [undefined, 'StatusBar', 'NavigationBar']) CAP.nativePromise('SystemBars', 'setStyle', bar ? { style, bar } : { style }).catch(() => {}); };
+    for (const bar of [undefined, 'StatusBar', 'NavigationBar']) CAP.nativePromise('SystemBars', 'setStyle', bar ? { style, bar } : { style })
+      .catch(e => console.warn('SystemBars.setStyle', bar || 'both', style, e?.message || e)); };
   setBars(); dark.addEventListener?.('change', setBars);
 }
 

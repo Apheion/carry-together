@@ -7,7 +7,7 @@ name: Android build
 on:
   push:
     branches: [main]
-    paths: ['docs/**', 'tests/**', 'assets/**', 'capacitor.config.json', 'package.json', '.github/workflows/android.yml']
+    paths: ['docs/**', 'tests/**', 'scripts/**', 'assets/**', 'capacitor.config.json', 'package.json', '.github/workflows/android.yml']
   workflow_dispatch:
 
 concurrency:
@@ -58,6 +58,7 @@ jobs:
       - name: Generate the Android project
         run: |
           npx cap add android
+          python3 scripts/patch_android.py
           npx capacitor-assets generate --android
           npx cap sync android
 

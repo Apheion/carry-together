@@ -19,3 +19,44 @@ for folder, val in (('values', 'true'), ('values-night', 'false')):
     (res / folder).mkdir(exist_ok=True)
     (res / folder / 'ct_bars.xml').write_text(f'<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <bool name="ct_light_bars">{val}</bool>\n</resources>\n')
 print('patched', styles, s.count('ct_light_bars'), 'theme(s)')
+
+# Re-apply the navigation-bar icon color when dark mode is switched while the app is open
+# (Capacitor's activity handles uiMode changes itself, so the theme above only applies at launch).
+java_root = res.parent / 'java'
+acts = list(java_root.rglob('MainActivity.java')) if java_root.exists() else []
+for act in acts:
+    pkg = re.search(r'^package ([\w.]+);', act.read_text(), re.M).group(1)
+    act.write_text(f'''package {pkg};
+
+import android.content.res.Configuration;
+import androidx.core.view.WindowCompat;
+import com.getcapacitor.BridgeActivity;
+
+public class MainActivity extends BridgeActivity {{
+    private void syncNavBar() {{
+        boolean night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView()).setAppearanceLightNavigationBars(!night);
+    }}
+
+    private void syncSoon() {{
+        syncNavBar();
+        getWindow().getDecorView().postDelayed(this::syncNavBar, 250);
+        getWindow().getDecorView().postDelayed(this::syncNavBar, 1000);
+    }}
+
+    @Override
+    public void onResume() {{
+        super.onResume();
+        syncSoon();
+    }}
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {{
+        super.onConfigurationChanged(newConfig);
+        syncSoon();
+    }}
+}}
+''')
+    print('patched', act)
+if not acts:
+    sys.exit('MainActivity.java not found')

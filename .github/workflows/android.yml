@@ -55,9 +55,22 @@ jobs:
       - name: Install Capacitor
         run: npm install --no-audit --no-fund
 
+      - name: Firebase config for notifications
+        env:
+          GS: ${{ secrets.CT_GOOGLE_SERVICES_JSON }}
+        run: |
+          # google-services.json from the Firebase console, stored as a repo secret (plain JSON or base64).
+          # Without it, leave the push plugin out so the app never calls Firebase (that would crash).
+          if [ -z "$GS" ]; then echo "No CT_GOOGLE_SERVICES_JSON: building without notifications"; npm uninstall --no-audit --no-fund @capacitor/push-notifications; exit 0; fi
+          mkdir -p "$RUNNER_TEMP/gs"
+          if echo "$GS" | head -c1 | grep -q '{'; then printf '%s' "$GS" > "$RUNNER_TEMP/gs/google-services.json"; else echo "$GS" | base64 -d > "$RUNNER_TEMP/gs/google-services.json"; fi
+          python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert any(c['client_info']['android_client_info']['package_name']=='com.fieldvectorhq.carrytogether' for c in d['client']), 'google-services.json has no com.fieldvectorhq.carrytogether app'" "$RUNNER_TEMP/gs/google-services.json"
+          echo "GS_FILE=$RUNNER_TEMP/gs/google-services.json" >> "$GITHUB_ENV"
+
       - name: Generate the Android project
         run: |
           npx cap add android
+          [ -n "$GS_FILE" ] && cp "$GS_FILE" android/app/google-services.json
           python3 scripts/patch_android.py
           npx capacitor-assets generate --android
           npx cap sync android

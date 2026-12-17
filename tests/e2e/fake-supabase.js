@@ -2,7 +2,7 @@
 // window.__FAKE = { me, db } is set by the test before the app loads. Tables are arrays of rows.
 const F = window.__FAKE || { me: null, db: {} };
 const db = F.db;
-for (const t of ['circles', 'members', 'invites', 'asks', 'costs', 'entries', 'updates', 'update_reads', 'payments', 'nudges', 'meds', 'doses']) db[t] ||= [];
+for (const t of ['circles', 'members', 'invites', 'asks', 'costs', 'entries', 'updates', 'update_reads', 'payments', 'nudges', 'meds', 'doses', 'push_subs']) db[t] ||= [];
 let n = 1000; const uid = () => 'id' + (++n);
 const now = () => new Date().toISOString();
 window.__calls = [];
@@ -65,6 +65,7 @@ const rpcs = {
   create_circle({ p_care_for, p_name }) { const c = { id: uid(), care_for: p_care_for }; db.circles.push(c); db.members.push({ circle_id: c.id, user_id: session.user.id, display_name: p_name, role: 'caregiver', status: 'active', joined_at: now(), pay_handles: {} }); return c.id; },
   accept_invite({ p_token, p_name }) { const i = db.invites.find(x => x.token === p_token); if (!i) throw { message: 'That invite link is no longer valid' }; db.members.push({ circle_id: i.circle_id, user_id: session.user.id, display_name: p_name, role: 'sibling', status: 'pending', joined_at: now(), pay_handles: {} }); return i.circle_id; },
   decide_member({ p_circle, p_user, p_approve }) { const m = db.members.find(x => x.circle_id === p_circle && x.user_id === p_user); m.status = p_approve ? 'active' : 'removed'; },
+  save_push_sub({ p_kind, p_token }) { const i = db.push_subs.findIndex(x => x.token === p_token); if (i >= 0) db.push_subs.splice(i, 1); db.push_subs.push({ id: uid(), user_id: session.user.id, kind: p_kind, token: p_token }); },
   set_shares_costs({ p_circle, p_user, p_shares }) {
     const me = db.members.find(x => x.circle_id === p_circle && x.user_id === session.user.id);
     if (me?.role !== 'caregiver') throw { message: 'Only the caregiver can change who shares costs' };

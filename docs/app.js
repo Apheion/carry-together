@@ -1,5 +1,5 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
-import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
+import { SUPABASE_URL, SUPABASE_KEY, VAPID_PUBLIC_KEY } from './config.js';
 import { balances, sharers, hoursByMember, csv, payLink } from './ledger.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY, {
@@ -15,7 +15,7 @@ const NATIVE = !!CAP?.isNativePlatform?.() && typeof CAP.nativePromise === 'func
 const plugin = n => !NATIVE ? null : new Proxy({}, { get: (_, m) => m === 'addListener'
   ? (ev, cb) => CAP.addListener(n, ev, cb)
   : (opts = {}) => CAP.nativePromise(n, m, opts) });
-const NShare = plugin('Share'), NFiles = plugin('Filesystem'), NApp = plugin('App'), NLaunch = plugin('AppLauncher');
+const NShare = plugin('Share'), NFiles = plugin('Filesystem'), NApp = plugin('App'), NLaunch = plugin('AppLauncher'), NPush = plugin('PushNotifications');
 const PUBLIC_URL = 'https://apheion.github.io/carry-together/';
 const SUPPORT_EMAIL = 'david@fieldvectorhq.com';
 // Google Play's reviewers can't receive our emailed codes, so this one demo account signs in with a password instead.
@@ -86,13 +86,74 @@ function fail(e) { console.error(e); toast(e?.message?.includes('Failed to fetch
 
 // Share text with siblings: native share sheet on phones, else a text message, else copy.
 function offerShare(title, text) {
-  sheet(`${'<h2 id="sheet-title">'+title+'</h2>'}<p class="m" style="margin:0">Carry Together doesn't send texts or notifications yet, so let your circle know.</p>
+  sheet(`${'<h2 id="sheet-title">'+title+'</h2>'}<p class="m" style="margin:0">Anyone with notifications turned on will see it. Want to text everyone too?</p>
     <div class="pair"><button class="ghost" data-a="close">Skip</button><button class="btn" data-a="sharelink" data-text="${esc(text)}">Text my circle</button></div>`);
 }
 async function shareText(text) {
   if (NATIVE) { try { await NShare.share({ text }); } catch {} return; }
   try { if (navigator.share) { await navigator.share({ text }); return; } } catch (e) { if (e.name === 'AbortError') return; }
   location.href = 'sms:?&body=' + encodeURIComponent(text);
+}
+
+/* ---------- push notifications ---------- */
+// Android app: Firebase Cloud Messaging through Capacitor's PushNotifications plugin.
+// Web app: Web Push through sw.js (Chrome on Android; on iPhone only once added to the Home Screen).
+// Each device's address goes in push_subs; the server's notify function sends asks, updates,
+// payments, reminders and join requests. "ct-push" remembers this device's choice: on, off, or not asked.
+const Push = {
+  // In the Android app, only if this build includes the plugin (builds without Firebase config leave it out)
+  supported: () => NATIVE ? !!(CAP.isPluginAvailable?.('PushNotifications') ?? (CAP.PluginHeaders || []).some(h => h.name === 'PushNotifications')) : ('serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window),
+  choice: () => store.get('ct-push'),
+  blocked: () => !NATIVE && typeof Notification !== 'undefined' && Notification.permission === 'denied',
+  async save(kind, token) {
+    store.set('ct-push-token', token);
+    await q(sb.rpc('save_push_sub', { p_kind: kind, p_token: token }));
+  },
+  async webSub(ask) {
+    const reg = await navigator.serviceWorker.register('sw.js');
+    await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub && ask) {
+      const raw = atob(VAPID_PUBLIC_KEY.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - VAPID_PUBLIC_KEY.length % 4) % 4));
+      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from(raw, c => c.charCodeAt(0)) });
+    }
+    return sub;
+  },
+  // ask=true when the person tapped "Turn on"; false for the quiet re-check at start-up
+  async enable(ask = true) {
+    if (NATIVE) {
+      let perm = await NPush.checkPermissions();
+      if (perm.receive !== 'granted' && ask) perm = await NPush.requestPermissions();
+      if (perm.receive !== 'granted') { if (ask) store.set('ct-push', 'off'); return false; }
+      store.set('ct-push', 'on');
+      await NPush.register();   // the token arrives in the 'registration' listener below
+      return true;
+    }
+    if (ask && Notification.permission === 'default') await Notification.requestPermission();
+    if (Notification.permission !== 'granted') { if (ask) store.set('ct-push', 'off'); return false; }
+    const sub = await this.webSub(ask);
+    if (!sub) return false;
+    store.set('ct-push', 'on');
+    await this.save('web', JSON.stringify(sub));
+    return true;
+  },
+  async disable(forget = false) {
+    const t = store.get('ct-push-token');
+    try { if (t) await q(sb.from('push_subs').delete().eq('token', t)); } catch {}
+    try { if (NATIVE) await NPush.unregister(); else (await (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription())?.unsubscribe(); } catch {}
+    store.set('ct-push-token', null); store.set('ct-push', forget ? null : 'off');
+  },
+  status() {
+    if (!this.supported()) return 'unsupported';
+    if (this.blocked()) return 'blocked';
+    return this.choice() === 'on' ? 'on' : 'off';
+  }
+};
+if (NATIVE && Push.supported()) {
+  NPush.addListener('registration', ({ value }) => { if (S.uid && value) Push.save('fcm', value).catch(e => console.warn('push save', e)); });
+  NPush.addListener('registrationError', e => console.warn('push registration', e));
+  NPush.addListener('pushNotificationReceived', async n => { if (S.d) { try { await loadData(); render(); } catch {} } toast(n.title || 'New in Carry Together'); });
+  NPush.addListener('pushNotificationActionPerformed', ({ notification }) => { const t = notification?.data?.tab; if (t) location.hash = '#' + t; });
 }
 
 /* ---------- state ---------- */
@@ -160,6 +221,7 @@ async function boot() {
     }
     render();
     Draft.restore();
+    if (Push.choice() === 'on' && Push.supported()) Push.enable(false).catch(e => console.warn('push', e));
   } catch (e) { fail(e); viewError(); }
 }
 sb.auth.onAuthStateChange(ev => { if (ev === 'SIGNED_IN' && !S.uid) boot(); if (ev === 'SIGNED_OUT') { S.uid = null; S.d = null; boot(); } });
@@ -246,6 +308,7 @@ const V = {
     return `<div class="top"><div class="grow"><div class="eyebrow">Caring for ${esc(careFor())} · ${d.members.map(m => esc(m.display_name)).join(', ')}</div><h1>This week</h1></div><button class="btn" data-a="log">+ Log time</button></div>
     ${isCaregiver() ? d.pending.map(p => `<section class="card warm"><div class="t">${esc(p.display_name)} wants to join</div><div class="m">They opened your invite link and signed in as a new member. Only approve people you know.</div><div class="pair"><button class="ghost amb" data-a="decline" data-id="${p.user_id}">Decline</button><button class="btn amb" data-a="approve" data-id="${p.user_id}">Approve</button></div></section>`).join('') : ''}
     ${d.members.length < 2 && !d.pending.length ? `<section class="card warm"><div class="t">Invite your helpers</div><div class="m">Carry Together works once everyone helping is in. Send one link by text.</div><button class="btn amb wide" data-a="invite">Get the invite link</button></section>` : ''}
+    ${Push.supported() && !Push.choice() && !Push.blocked() ? `<section class="card"><div class="t">Get notified instead of texted</div><div class="m">Hear about new asks, updates, payments and reminders from ${esc(careFor())}'s circle on this ${NATIVE ? 'phone' : 'device'}. You can turn it off in Settings.</div><div class="pair"><button class="ghost" data-a="pushlater">Not now</button><button class="btn" data-a="pushon">Turn on</button></div></section>` : ''}
     ${medsCard()}
     <section class="card"><div class="head"><h2>Needs help</h2><a class="link" href="#asks">Ask for help</a></div>
       ${open.length ? open.map(a => `<div class="row"><div class="grow"><div class="t">${esc(a.title)}</div><div class="m">${esc(a.when_text || 'Any time')} · asked by ${esc(nm(a.created_by))}</div></div>${a.created_by === S.uid ? '' : `<button class="ghost" data-a="take" data-id="${a.id}">I'll do it</button>`}</div>`).join(hr) : '<div class="empty">Nothing open right now.</div>'}
@@ -320,6 +383,15 @@ function recordItems(m) {
     ...d.doses.filter(x => x.given_by === m).map(x => { const med = d.meds.find(k => k.id === x.med_id); return { date: x.due_date, what: 'Gave ' + (med?.name || 'a medication'), meta: [med?.dose, clock(x.slot) + ' dose', 'given ' + timeOf(x.given_at)].filter(Boolean).join(' · '), hours: '', miles: '', amount: '' }; }),
     ...d.payments.filter(p => p.status === 'confirmed' && (p.from_user === m || p.to_user === m)).map(p => ({ date: localISO(p.confirmed_at || p.created_at), what: p.from_user === m ? 'Repaid ' + plain(p.to_user) : 'Repaid by ' + plain(p.from_user), meta: usd(p.amount_cents) + ' · ' + p.via, hours: '', miles: '', amount: ((p.from_user === m ? -1 : 1) * p.amount_cents / 100).toFixed(2) }))
   ].sort((a, b) => b.date.localeCompare(a.date));
+}
+
+function pushSetting() {
+  const st = Push.status();
+  if (st === 'unsupported') return `<div class="m">This browser can't show notifications. ${/iphone|ipad/i.test(navigator.userAgent) ? 'On iPhone, tap Share, then “Add to Home Screen,” and open Carry Together from there.' : 'Try Chrome, or the Android app.'}</div>`;
+  if (st === 'blocked') return `<div class="m">Notifications are blocked for this site in your browser settings. Allow them there, then come back.</div>`;
+  return st === 'on'
+    ? `<div class="row"><div class="grow"><div class="t">On</div><div class="m">New asks, updates, payments, reminders and join requests</div></div><button class="ghost" data-a="pushoff">Turn off</button></div>`
+    : `<div class="row"><div class="grow"><div class="t">Off</div><div class="m">You'll need to check the app or wait for a text</div></div><button class="btn" data-a="pushon">Turn on</button></div>`;
 }
 
 function costSplitNote() {
@@ -417,6 +489,7 @@ const Sheets = {
       <div class="pair">${cancel}<button class="btn">Save</button></div></form>
       <div class="field"><label>People in this circle</label>
       <div class="list">${S.d.members.map(p => `<div class="row"><div class="grow"><div class="t">${esc(p.display_name)}${p.user_id === S.uid ? ' (you)' : ''}</div><div class="m">${p.role === 'caregiver' ? 'Caregiver' : 'Helper'}${isCaregiver() ? '' : p.shares_costs === false ? ' · not in the cost split' : ''}</div>${isCaregiver() ? `<label class="m" style="display:flex;align-items:center;gap:8px;min-height:44px"><input type="checkbox" data-a="split" data-id="${p.user_id}" ${p.shares_costs !== false ? 'checked' : ''} style="width:22px;height:22px;margin:0;accent-color:var(--teal)"> Shares costs</label>` : ''}</div>${p.user_id === S.uid ? (isCaregiver() ? '' : `<button class="ghost amb" data-a="askleave">Leave</button>`) : (isCaregiver() ? `<button class="ghost amb" data-a="askremove" data-id="${p.user_id}">Remove</button>` : '')}</div>`).join('')}</div></div>
+      <div class="field"><label>Notifications on this ${NATIVE ? 'phone' : 'device'}</label>${pushSetting()}</div>
       ${isCaregiver() ? '<div class="m">Turn off “Shares costs” for a babysitter or paid helper. They owe no share, but still get paid back for anything they buy.</div>' : ''}
       <div class="m">Signed in as ${esc(S.session.user.email)}</div>
       ${S.circles.length > 1 ? `<div class="field"><label>Switch circle</label>${S.circles.map(c => `<button class="ghost" data-a="switch" data-id="${c.circle_id}">${esc(c.circles?.care_for || 'Circle')}${c.circle_id === S.circleId ? ' (current)' : ''}</button>`).join('')}</div>` : ''}
@@ -450,11 +523,20 @@ document.addEventListener('click', async e => {
         <div class="pair"><button class="ghost" data-a="close">Cancel</button><a class="btn amb" style="display:flex;align-items:center;justify-content:center;text-decoration:none" href="${esc(mail)}">Email the request</a></div>`);
     }
     case 'pasteinvite': return sheet(`${head('Paste your invite link')}<form id="f-paste" class="card" style="padding:0;border:0"><div class="field"><label for="pl">The invite link you were sent</label><input id="pl" required autocomplete="off" placeholder="https://apheion.github.io/carry-together/?invite=…"></div><button class="btn wide">Continue</button></form>`);
-    case 'signout': closeSheet(); store.set('ct-tab', null); await sb.auth.signOut(); store.set('ct-circle', null); return;
+    case 'signout': closeSheet(); store.set('ct-tab', null); await Push.disable(true); await sb.auth.signOut(); store.set('ct-circle', null); return;
     case 'noinvite': store.set('ct-invite', null); return boot();
     case 'switch': store.set('ct-circle', b.dataset.id); closeSheet(); S.circleId = b.dataset.id; return act(async () => {}, 'Switched circle');
     case 'log': return Sheets.log();
     case 'meds': return Sheets.meds();
+    case 'pushon': {
+      busy(b, true);
+      let ok = false;
+      try { ok = await Push.enable(true); } catch (err) { busy(b, false); return fail(err); }
+      if ($('#scrim').classList.contains('on')) Sheets.settings(); else render();
+      return toast(ok ? 'Notifications are on' : NATIVE ? 'Notifications are off. You can allow them in your phone\'s settings.' : 'Notifications are off for this browser');
+    }
+    case 'pushoff': await Push.disable(); Sheets.settings(); return toast('Notifications are off on this ' + (NATIVE ? 'phone' : 'device'));
+    case 'pushlater': store.set('ct-push', 'off'); render(); return toast('You can turn notifications on in Settings');
     case 'gave':
       busy(b, true);
       return act(async () => {

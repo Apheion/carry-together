@@ -2,7 +2,7 @@
 Run: python3 tests/e2e/test_app.py"""
 import asyncio, copy, sys, traceback
 from playwright.async_api import async_playwright
-from harness import App, CHROME, APP, route
+from harness import App, CHROME, APP, route, WEBPUSH_JS
 from fixtures import family
 
 RESULTS = []
@@ -369,12 +369,73 @@ async def t_doses(pw, br):
     check('doses: no errors', not a.errors, a.errors)
     await a.close()
 
+async def t_push(pw, br):
+    # Web: Home offers notifications; Turn on registers sw.js, subscribes with the public key and saves the address
+    a = App(pw, br, me='dana', db=family())
+    a.extra_js = WEBPUSH_JS
+    await a.open(); p = a.page
+    check('push web: Home offers notifications', 'Get notified instead of texted' in await a.text())
+    await p.click('[data-a=pushon]')
+    check('push web: turned on', 'Notifications are on' in await a.toast())
+    st = await a.db_state()
+    check('push web: address saved for Dana', len(st['push_subs']) == 1 and st['push_subs'][0]['user_id'] == 'dana' and st['push_subs'][0]['kind'] == 'web' and 'push.example' in st['push_subs'][0]['token'], st['push_subs'])
+    check('push web: service worker sw.js, 65-byte public key', await p.evaluate('__push.sw') == 'sw.js' and await p.evaluate('__push.key') == 65)
+    check('push web: prompt gone after turning on', 'Get notified instead of texted' not in await a.text())
+    await p.click('[data-a=settings]')
+    check('push web: Settings shows On', 'Turn off' in await a.text('#sheet'))
+    await p.click('[data-a=pushoff]')
+    check('push web: turned off', 'Notifications are off' in await a.toast())
+    st = await a.db_state()
+    check('push web: address removed', st['push_subs'] == [] and await p.evaluate('__push.unsubscribed') == 1, st['push_subs'])
+    check('push web: no errors', not a.errors, a.errors)
+    await a.close()
+    # Web: Not now hides the prompt; denying permission explains
+    b = App(pw, br, me='marcus', db=family()); b.extra_js = WEBPUSH_JS
+    await b.open(); bp = b.page
+    await bp.click('[data-a=pushlater]')
+    check('push web: Not now hides the prompt', 'Get notified instead of texted' not in await b.text())
+    await bp.evaluate("__push.answer = 'denied'"); await bp.click('[data-a=settings]'); await bp.click('#sheet [data-a=pushon]')
+    check('push web: denied permission explained', 'off for this browser' in await b.toast())
+    check('push web: nothing saved when denied', (await b.db_state())['push_subs'] == [])
+    await b.close()
+    # Browser without push support: no prompt, Settings explains
+    c = App(pw, br, me='jen', db=family()); c.extra_js = 'delete window.PushManager;'
+    await c.open()
+    check('push: no prompt where unsupported', 'Get notified instead of texted' not in await c.text())
+    await c.page.click('[data-a=settings]')
+    check('push: Settings explains unsupported browser', "can't show notifications" in await c.text('#sheet'))
+    await c.close()
+    # Android build without Firebase config: no prompt, no plugin calls
+    e = App(pw, br, me='dana', db=family(), native=True); e.extra_js = 'window.__noPushPlugin = true;'
+    await e.open()
+    check('push android: no prompt when the build has no notifications', 'Get notified instead of texted' not in await e.text())
+    check('push android (no plugin): no errors', not e.errors, e.errors)
+    await e.close()
+    # Android: permission, register, token saved; a tapped notification opens its tab; sign-out removes the address
+    d = await App(pw, br, me='dana', db=family(), native=True).open(); dp = d.page
+    await dp.click('[data-a=pushon]')
+    check('push android: turned on', 'Notifications are on' in await d.toast())
+    await dp.wait_for_function("window.__FAKE.db.push_subs.length === 1")
+    st = await d.db_state()
+    check('push android: FCM token saved', st['push_subs'][0]['kind'] == 'fcm' and st['push_subs'][0]['token'] == 'fcm-token-1', st['push_subs'])
+    await dp.evaluate("__native.ls['PushNotifications.pushNotificationActionPerformed'].forEach(f => f({notification: {data: {tab: 'money'}}}))")
+    await dp.wait_for_function("location.hash === '#money'")
+    check('push android: tapping a notification opens its tab', True)
+    await dp.evaluate("__native.ls['PushNotifications.pushNotificationReceived'].forEach(f => f({title: 'Dana needs help'}))")
+    check('push android: notification while open shows a toast', 'Dana needs help' in await d.toast())
+    await dp.click('nav a[href="#home"]'); await dp.click('[data-a=settings]'); await dp.click('#sheet [data-a=signout]')
+    await dp.wait_for_selector('#em')
+    st = await d.db_state()
+    check('push android: sign-out removes this phone\'s address', st['push_subs'] == [] and await dp.evaluate('__native.unregistered'), st['push_subs'])
+    check('push android: no errors', not d.errors, d.errors)
+    await d.close()
+
 async def main():
     async with async_playwright() as pw:
         br = await pw.chromium.launch(executable_path=CHROME)
         tests = [lambda: t_reviewer(pw, br), lambda: t_drafts(pw, br), lambda: t_sign_in(pw, br, False), lambda: t_sign_in(pw, br, True), lambda: t_join_by_paste(pw, br),
                  lambda: t_caregiver(pw, br), lambda: t_sibling_pays(pw, br, False), lambda: t_sibling_pays(pw, br, True),
-                 lambda: t_claim(pw, br), lambda: t_android_extras(pw, br), lambda: t_stuck(pw, br), lambda: t_dates(pw, br), lambda: t_layout(pw, br), lambda: t_cost_split(pw, br), lambda: t_doses(pw, br)]
+                 lambda: t_claim(pw, br), lambda: t_android_extras(pw, br), lambda: t_stuck(pw, br), lambda: t_dates(pw, br), lambda: t_layout(pw, br), lambda: t_cost_split(pw, br), lambda: t_doses(pw, br), lambda: t_push(pw, br)]
         for t in tests:
             try: await t()
             except Exception as e: RESULTS.append((f'CRASH in test', False, traceback.format_exc(limit=3)))

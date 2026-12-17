@@ -2,7 +2,7 @@
   "name": "carry-together",
   "version": "0.1.0",
   "private": true,
-  "description": "Carry Together: share the care of a parent with your siblings. Web app in docs/, Android shell via Capacitor.",
+  "description": "Carry Together: share the care of someone you love. Web app in docs/, Android shell via Capacitor.",
   "scripts": {
     "test": "node tests/ledger.test.mjs",
     "test:e2e": "python3 tests/e2e/test_app.py"
@@ -13,7 +13,8 @@
     "@capacitor/app-launcher": "^8.0.0",
     "@capacitor/core": "^8.0.0",
     "@capacitor/filesystem": "^8.0.0",
-    "@capacitor/share": "^8.0.0"
+    "@capacitor/share": "^8.0.0",
+    "@capacitor/push-notifications": "^8.0.0"
   },
   "devDependencies": {
     "@capacitor/assets": "^3.0.5",

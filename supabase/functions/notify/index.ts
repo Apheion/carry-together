@@ -1,0 +1,141 @@
+// Sends push notifications for Carry Together. Called by database triggers (see migration 0005) with only
+// a table name, event and row id. It re-reads the row with the service key, so a forged call can't send
+// made-up text, and records each event in push_log so nothing is sent twice.
+//
+// Secrets (Supabase > Edge Functions > Secrets):
+//   FCM_SERVICE_ACCOUNT  the Firebase service-account JSON (Android app notifications)
+//   VAPID_PRIVATE_KEY    Web Push private key (browser notifications); the public key is in docs/config.js
+// Either may be missing: that kind of device is simply skipped.
+import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
+import webpush from 'npm:web-push@3.6.7';
+
+const VAPID_PUBLIC_KEY = 'BDi_IZBSCkbLnKqGQp0epOsvXnLPHbOZ5WCuLRQsJEAmqLp0OWGiE63NXXXUXcUBZaX9Cvr6x67_yy5aeB6hXho';   // must match docs/config.js
+const APP_URL = 'https://apheion.github.io/carry-together/';
+const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
+
+type Msg = { to: string[]; title: string; body: string; tab: string };
+const usd = (c: number) => '$' + (c / 100).toLocaleString('en-US', { minimumFractionDigits: c % 100 ? 2 : 0, maximumFractionDigits: 2 });
+const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s);
+
+async function circleInfo(circle: string) {
+  const [{ data: c }, { data: ms }] = await Promise.all([
+    db.from('circles').select('care_for').eq('id', circle).single(),
+    db.from('members').select('user_id, display_name, role, status').eq('circle_id', circle),
+  ]);
+  const members = ms || [];
+  return {
+    careFor: c?.care_for || 'your circle',
+    active: members.filter((m) => m.status === 'active'),
+    name: (id: string) => members.find((m) => m.user_id === id)?.display_name || 'Someone',
+  };
+}
+
+// Work out who hears about this event and what it says
+async function compose(table: string, event: string, id: string | null, circle: string, user: string | null): Promise<{ key: string; msg: Msg | null }> {
+  const C = await circleInfo(circle);
+  const everyoneBut = (who: string) => C.active.map((m) => m.user_id).filter((u) => u !== who);
+  const get = async (t: string) => (await db.from(t).select('*').eq('id', id).eq('circle_id', circle).single()).data;
+
+  if (table === 'asks' && event === 'insert') {
+    const a = await get('asks'); if (!a) return { key: '', msg: null };
+    return { key: `asks:${id}`, msg: { to: everyoneBut(a.created_by), tab: 'asks',
+      title: `${C.careFor}: ${C.name(a.created_by)} needs help`, body: clip(a.title, 120) + (a.when_text ? ` (${a.when_text})` : '') } };
+  }
+  if (table === 'updates' && event === 'insert') {
+    const u = await get('updates'); if (!u) return { key: '', msg: null };
+    return { key: `updates:${id}`, msg: { to: everyoneBut(u.author), tab: 'home',
+      title: `Update on ${C.careFor} from ${C.name(u.author)}`, body: clip(u.body, 160) } };
+  }
+  if (table === 'nudges' && event === 'insert') {
+    const n = await get('nudges'); if (!n) return { key: '', msg: null };
+    return { key: `nudges:${id}`, msg: { to: [n.to_user], tab: 'money',
+      title: `Reminder from ${C.name(n.from_user)}`, body: `Your share of ${C.careFor}'s costs is waiting. Open Money to pay.` } };
+  }
+  if (table === 'payments') {
+    const p = await get('payments'); if (!p) return { key: '', msg: null };
+    if (event === 'insert' && p.status === 'sent')
+      return { key: `payments:sent:${id}`, msg: { to: [p.to_user], tab: 'money',
+        title: `${C.name(p.from_user)} says they paid you ${usd(p.amount_cents)}`, body: `By ${p.via}. Confirm it in Money once it arrives.` } };
+    if (p.status === 'confirmed')   // confirmed by the person paid, or recorded by them directly
+      return { key: `payments:confirmed:${id}`, msg: { to: [p.from_user], tab: 'money',
+        title: `${C.name(p.to_user)} confirmed your ${usd(p.amount_cents)}`, body: `It's settled and in the record.` } };
+    return { key: '', msg: null };
+  }
+  if (table === 'members' && user) {
+    const { data: m } = await db.from('members').select('*').eq('circle_id', circle).eq('user_id', user).single();
+    if (!m) return { key: '', msg: null };
+    if (event === 'insert' && m.status === 'pending')
+      return { key: `members:pending:${circle}:${user}:${m.joined_at}`, msg: { to: C.active.filter((x) => x.role === 'caregiver').map((x) => x.user_id), tab: 'home',
+        title: `${m.display_name} wants to join ${C.careFor}'s circle`, body: 'Open Carry Together to approve or decline.' } };
+    if (event === 'approved' && m.status === 'active')
+      return { key: `members:approved:${circle}:${user}:${m.joined_at}`, msg: { to: [user], tab: 'home',
+        title: `You're in ${C.careFor}'s circle`, body: 'Open Carry Together to see what needs help.' } };
+  }
+  return { key: '', msg: null };
+}
+
+// ---- Firebase Cloud Messaging (Android app) ----
+let fcmToken: { token: string; exp: number } | null = null;
+const b64url = (b: ArrayBuffer | Uint8Array | string) =>
+  btoa(typeof b === 'string' ? b : String.fromCharCode(...new Uint8Array(b instanceof Uint8Array ? b : new Uint8Array(b))))
+    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+async function fcmAccess(sa: { client_email: string; private_key: string }) {
+  if (fcmToken && fcmToken.exp > Date.now() + 60e3) return fcmToken.token;
+  const now = Math.floor(Date.now() / 1000);
+  const head = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+  const claim = b64url(JSON.stringify({ iss: sa.client_email, scope: 'https://www.googleapis.com/auth/firebase.messaging', aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600 }));
+  const pem = sa.private_key.replace(/-----[^-]+-----|\s/g, '');
+  const key = await crypto.subtle.importKey('pkcs8', Uint8Array.from(atob(pem), (c) => c.charCodeAt(0)), { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
+  const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(`${head}.${claim}`));
+  const r = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: `${head}.${claim}.${b64url(sig)}` }) });
+  const j = await r.json();
+  if (!j.access_token) throw new Error('FCM auth failed: ' + JSON.stringify(j));
+  fcmToken = { token: j.access_token, exp: Date.now() + (j.expires_in || 3600) * 1000 };
+  return fcmToken.token;
+}
+async function sendFcm(sa: any, token: string, m: Msg): Promise<'ok' | 'gone' | 'error'> {
+  const r = await fetch(`https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`, {
+    method: 'POST', headers: { Authorization: `Bearer ${await fcmAccess(sa)}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message: { token, notification: { title: m.title, body: m.body }, data: { tab: m.tab },
+      android: { priority: 'high', notification: { icon: 'ic_stat_ct', color: '#1E6B64', tag: m.tab } } } }),
+  });
+  if (r.ok) return 'ok';
+  const t = await r.text();
+  return r.status === 404 || /UNREGISTERED|INVALID_ARGUMENT.*token/i.test(t) ? 'gone' : (console.error('fcm', r.status, t), 'error');
+}
+
+// ---- Web Push (browser / home-screen web app) ----
+async function sendWeb(sub: string, m: Msg): Promise<'ok' | 'gone' | 'error'> {
+  try {
+    await webpush.sendNotification(JSON.parse(sub), JSON.stringify({ title: m.title, body: m.body, url: `${APP_URL}#${m.tab}`, tag: m.tab }), { TTL: 86400 });
+    return 'ok';
+  } catch (e: any) {
+    if (e?.statusCode === 404 || e?.statusCode === 410) return 'gone';
+    console.error('webpush', e?.statusCode, e?.body || e?.message); return 'error';
+  }
+}
+
+Deno.serve(async (req) => {
+  if (req.method !== 'POST') return new Response('ok');
+  let p: any; try { p = await req.json(); } catch { return new Response('bad request', { status: 400 }); }
+  const { table, event, id = null, circle_id, user_id = null } = p || {};
+  if (!table || !event || !circle_id) return new Response('bad request', { status: 400 });
+
+  const { key, msg } = await compose(table, event, id, circle_id, user_id);
+  if (!msg || !key || !msg.to.length) return Response.json({ sent: 0 });
+  const { error: dup } = await db.from('push_log').insert({ key });
+  if (dup) return Response.json({ sent: 0, duplicate: true });
+
+  const { data: subs } = await db.from('push_subs').select('id, kind, token').in('user_id', msg.to);
+  const saRaw = Deno.env.get('FCM_SERVICE_ACCOUNT'), vapid = Deno.env.get('VAPID_PRIVATE_KEY');
+  const sa = saRaw ? JSON.parse(saRaw) : null;
+  if (vapid) webpush.setVapidDetails('mailto:david@fieldvectorhq.com', VAPID_PUBLIC_KEY, vapid);
+  let sent = 0; const gone: string[] = [];
+  await Promise.all((subs || []).map(async (s) => {
+    const r = s.kind === 'fcm' ? (sa ? await sendFcm(sa, s.token, msg) : 'error') : (vapid ? await sendWeb(s.token, msg) : 'error');
+    if (r === 'ok') sent++; if (r === 'gone') gone.push(s.id);
+  }));
+  if (gone.length) await db.from('push_subs').delete().in('id', gone);
+  return Response.json({ sent, devices: subs?.length || 0, removed: gone.length });
+});

@@ -10,9 +10,9 @@ CHROME = '/usr/bin/google-chrome'
 # Fonts can't be fetched here, so map the app's fonts to local Inter.
 FONT_CSS = "@font-face{font-family:Manrope;src:local('Inter Display Bold'),local('Inter Bold');font-weight:600 800}"
 
-NATIVE_JS = """window.__native = {opened: [], shared: [], files: {}, back: null, exited: false, bars: []};
+NATIVE_JS = """window.__native = {opened: [], shared: [], files: {}, back: null, exited: false, bars: [], ls: {}, pushPerm: 'prompt', pushAnswer: 'granted'};
 // Mirrors Capacitor's injected native bridge: isNativePlatform, nativePromise, addListener. No registerPlugin.
-window.Capacitor = {isNativePlatform: () => true, getPlatform: () => 'android',
+window.Capacitor = {isNativePlatform: () => true, getPlatform: () => 'android', isPluginAvailable: n => n !== 'PushNotifications' || !window.__noPushPlugin,
   nativePromise: async (plugin, method, o) => {
     const k = plugin + '.' + method;
     if (k === 'Share.share') { __native.shared.push(o); return {}; }
@@ -20,9 +20,13 @@ window.Capacitor = {isNativePlatform: () => true, getPlatform: () => 'android',
     if (k === 'Filesystem.writeFile') { __native.files[o.path] = o.data; return {uri: 'file:///cache/' + o.path}; }
     if (k === 'SystemBars.setStyle') { __native.bars.push(o.style); return {}; }
     if (k === 'App.exitApp') { __native.exited = true; return {}; }
+    if (k === 'PushNotifications.checkPermissions') return {receive: __native.pushPerm};
+    if (k === 'PushNotifications.requestPermissions') { __native.pushPerm = __native.pushAnswer; return {receive: __native.pushPerm}; }
+    if (k === 'PushNotifications.register') { setTimeout(() => (__native.ls['PushNotifications.registration'] || []).forEach(f => f({value: 'fcm-token-1'})), 10); return {}; }
+    if (k === 'PushNotifications.unregister') { __native.unregistered = true; return {}; }
     throw new Error('Unhandled native call ' + k);
   },
-  addListener: (plugin, ev, f) => { if (plugin === 'App' && ev === 'backButton') __native.back = f; return 'cb1'; }
+  addListener: (plugin, ev, f) => { if (plugin === 'App' && ev === 'backButton') __native.back = f; (__native.ls[plugin + '.' + ev] ||= []).push(f); return 'cb1'; }
 };"""
 
 async def route(r):
@@ -55,6 +59,8 @@ class App:
         await self.page.add_init_script(f'window.__FAKE = {json.dumps(fake)};')
         if self.native:
             await self.page.add_init_script(NATIVE_JS)
+        if getattr(self, 'extra_js', None):
+            await self.page.add_init_script(self.extra_js)
         await self.page.goto(APP + 'index.html' + query + hash)
         await self.page.wait_for_function("!document.querySelector('#screen').innerText.includes('Loading')")
         return self
@@ -71,3 +77,14 @@ class App:
 
     async def close(self):
         await self.ctx.close()
+
+# Browser with Web Push: a stand-in service worker and push manager, so the app's notification setup can run.
+WEBPUSH_JS = """(() => {
+  window.__push = {perm: 'default', answer: 'granted', subscribed: 0, unsubscribed: 0};
+  const sub = {endpoint: 'https://push.example/abc', toJSON() { return {endpoint: this.endpoint, keys: {p256dh: 'k', auth: 'a'}}; }, unsubscribe: async () => { __push.unsubscribed++; __push.current = null; return true; }};
+  const pm = {getSubscription: async () => __push.current || null, subscribe: async o => { __push.subscribed++; __push.key = o.applicationServerKey.length; __push.current = sub; return sub; }};
+  const reg = {pushManager: pm};
+  Object.defineProperty(navigator, 'serviceWorker', {value: {register: async u => { __push.sw = u; return reg; }, ready: Promise.resolve(reg), getRegistration: async () => reg}});
+  window.PushManager = function () {};
+  window.Notification = {get permission() { return __push.perm; }, requestPermission: async () => (__push.perm = __push.answer)};
+})();"""

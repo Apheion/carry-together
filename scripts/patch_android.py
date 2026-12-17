@@ -72,3 +72,24 @@ if m2 == m and 'uiMode' in m:
     sys.exit('could not remove uiMode from configChanges')
 manifest.write_text(m2)
 print('manifest configChanges:', re.search(r'android:configChanges="([^"]*)"', m2).group(1) if 'configChanges' in m2 else 'none')
+
+# Notification icon: Android shows the small icon as a white silhouette, so it gets its own one-color
+# drawing of the two linked rings (the app icon would show as a white square).
+drawable = res / 'drawable'
+drawable.mkdir(exist_ok=True)
+(drawable / 'ic_stat_ct.xml').write_text("""<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <group android:rotation="45" android:pivotX="12" android:pivotY="12">
+        <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2" android:fillColor="#00000000" android:pathData="M9,7 a3,3 0 0 1 6,0 v10 a3,3 0 0 1 -6,0 z"/>
+        <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2" android:fillColor="#00000000" android:pathData="M7,9 h10 a3,3 0 0 1 0,6 h-10 a3,3 0 0 1 0,-6 z"/>
+    </group>
+</vector>
+""")
+m = manifest.read_text()
+meta = ('<meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@drawable/ic_stat_ct" />\n'
+        '        <meta-data android:name="com.google.firebase.messaging.default_notification_color" android:resource="@color/ct_notify" />\n    ')
+if 'default_notification_icon' not in m:
+    m = m.replace('</application>', '    ' + meta + '</application>', 1)
+    manifest.write_text(m)
+(res / 'values' / 'ct_colors.xml').write_text('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ct_notify">#1E6B64</color>\n</resources>\n')
+print('notification icon added')

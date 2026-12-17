@@ -92,7 +92,13 @@ jobs:
               except Exception: pass
           pem = wrap(body)
           open(sys.argv[1], "w").write(pem)
-          ok = subprocess.run(["openssl", "pkey", "-in", sys.argv[1], "-noout"], capture_output=True).returncode == 0
+          # Re-save through OpenSSL as exactly one PKCS#8 key (drops any accidental second copy pasted after it)
+          r = subprocess.run(["openssl", "pkcs8", "-topk8", "-nocrypt", "-in", sys.argv[1]], capture_output=True, text=True)
+          ok = r.returncode == 0 and "BEGIN PRIVATE KEY" in r.stdout
+          if ok:
+              open(sys.argv[1], "w").write(r.stdout)
+              t = subprocess.run(["openssl", "pkey", "-in", sys.argv[1], "-noout", "-text"], capture_output=True, text=True).stdout
+              print("key type:", "EC P-256" if "prime256v1" in t or "P-256" in t else (t.splitlines()[0] if t else "unknown"))
           print("key body length:", len(re.sub(r"[^A-Za-z0-9+/=]", "", body)), "| parses as a private key:", ok)
           if not ok: sys.exit("ASC_KEY_P8 isn't a usable .p8 key. Paste the whole AuthKey_" + os.environ["ASC_KEY_ID"] + ".p8 file into the secret.")
           PY

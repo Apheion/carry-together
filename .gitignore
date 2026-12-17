@@ -4,3 +4,4 @@ ios/
 package-lock.json
 *.jks
 *.keystore
+__pycache__/

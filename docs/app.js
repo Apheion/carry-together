@@ -13,6 +13,7 @@ const NATIVE = !!CAP?.isNativePlatform?.();
 const plugin = n => NATIVE ? CAP.registerPlugin(n) : null;
 const NShare = plugin('Share'), NFiles = plugin('Filesystem'), NApp = plugin('App'), NLaunch = plugin('AppLauncher');
 const PUBLIC_URL = 'https://apheion.github.io/carry-together/';
+const SUPPORT_EMAIL = 'david@fieldvectorhq.com';
 
 /* ---------- small helpers ---------- */
 const $ = s => document.querySelector(s);
@@ -311,7 +312,8 @@ const Sheets = {
       <div class="list">${S.d.members.map(p => `<div class="row"><div class="grow"><div class="t">${esc(p.display_name)}${p.user_id === S.uid ? ' (you)' : ''}</div><div class="m">${p.role === 'caregiver' ? 'Caregiver' : 'Sibling'}</div></div>${p.user_id === S.uid ? (isCaregiver() ? '' : `<button class="ghost amb" data-a="askleave">Leave</button>`) : (isCaregiver() ? `<button class="ghost amb" data-a="askremove" data-id="${p.user_id}">Remove</button>` : '')}</div>`).join('')}</div></div>
       <div class="m">Signed in as ${esc(S.session.user.email)}</div>
       ${S.circles.length > 1 ? `<div class="field"><label>Switch circle</label>${S.circles.map(c => `<button class="ghost" data-a="switch" data-id="${c.circle_id}">${esc(c.circles?.care_for || 'Circle')}${c.circle_id === S.circleId ? ' (current)' : ''}</button>`).join('')}</div>` : ''}
-      <button class="link" data-a="signout">Sign out</button>`);
+      <div class="pair"><button class="link" data-a="signout">Sign out</button><a class="link" href="${PUBLIC_URL}privacy.html" target="_blank" rel="noopener">Privacy policy</a></div>
+      <button class="link" data-a="askdelete" style="color:var(--amber)">Delete my account</button>`);
   }
 };
 
@@ -322,8 +324,8 @@ async function act(fn, ok) {
 function busy(btn, on) { if (btn) btn.disabled = on; }
 
 document.addEventListener('click', async e => {
-  // In the Android app, web links (Venmo, PayPal, Cash App) open in their own app or the browser.
-  const ext = NATIVE && e.target.closest('a[href^="http"]');
+  // In the Android app, web and mail links (Venmo, PayPal, Cash App, privacy, email) open in their own app or the browser.
+  const ext = NATIVE && e.target.closest('a[href^="http"], a[href^="mailto:"]');
   if (ext) { e.preventDefault(); NLaunch.openUrl({ url: ext.href }).catch(fail); }
   const w = e.target.closest('[data-weekly]'); if (w) { S.weekly = w.dataset.weekly === '1'; document.querySelectorAll('[data-weekly]').forEach(x => x.setAttribute('aria-pressed', x === w)); return; }
   const rc = e.target.closest('[data-rec]'); if (rc) { S.recSel = rc.dataset.rec; render(); return; }
@@ -333,6 +335,12 @@ document.addEventListener('click', async e => {
     case 'close': return closeSheet();
     case 'reload': return location.reload();
     case 'again': return viewSignIn();
+    case 'askdelete': {
+      const mail = `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent('Delete my Carry Together account')}&body=${encodeURIComponent(`Please delete my Carry Together account.\n\nSign-in email: ${S.session.user.email}\nName in the app: ${me()?.display_name || ''}\n\n(Optional) Also delete the time, costs and paybacks I added to my family's record: yes / no`)}`;
+      return sheet(`${head('Delete your account?')}<p style="margin:0">We delete your account, email, name and payment usernames within 30 days. Time and costs you added to your family's record stay there as "Former member" unless you ask us to remove them too.</p>
+        <p class="m" style="margin:0">This sends us an email from your phone so we know the request is really from you. <a class="link" href="${PUBLIC_URL}delete-account.html" target="_blank" rel="noopener">Details</a></p>
+        <div class="pair"><button class="ghost" data-a="close">Cancel</button><a class="btn amb" style="display:flex;align-items:center;justify-content:center;text-decoration:none" href="${esc(mail)}">Email the request</a></div>`);
+    }
     case 'pasteinvite': return sheet(`${head('Paste your invite link')}<form id="f-paste" class="card" style="padding:0;border:0"><div class="field"><label for="pl">The link your sibling texted you</label><input id="pl" required autocomplete="off" placeholder="https://apheion.github.io/carry-together/?invite=…"></div><button class="btn wide">Continue</button></form>`);
     case 'signout': closeSheet(); await sb.auth.signOut(); store.set('ct-circle', null); return;
     case 'noinvite': store.set('ct-invite', null); return boot();

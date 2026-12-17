@@ -1,0 +1,44 @@
+# Google Play store listing: Carry Together
+
+App name (30): Carry Together: Family Care
+
+Short description (80): Share a parent's care with siblings: asks, shared costs, updates and records.
+
+Category: Lifestyle · Tags: family, caregiving
+Contact email: david@fieldvectorhq.com · Website: https://fieldvectorhq.com
+Privacy policy: https://apheion.github.io/carry-together/privacy.html
+Account deletion: https://apheion.github.io/carry-together/delete-account.html
+
+## Full description
+
+When one sibling ends up doing most of the caring for a parent, the hard part isn't only the care. It's asking for help again, chasing money, retelling every update five times, and keeping track of who did what.
+
+Carry Together takes those four jobs off your plate. One place, shared with your siblings, where everyone can see what Mom or Dad needs and pitch in.
+
+ASK ONCE, SOMEONE CLAIMS IT
+Post what needs doing, like a ride to cardiology or a prescription pickup. Siblings tap "I'll do it" and everyone sees who's on it. Set weekly commitments, like Sunday dinner, and see who keeps them.
+
+SHARED COSTS, SPLIT FAIRLY
+Add copays, groceries, a day program or mileage. Carry Together splits costs evenly and shows exactly who owes whom, so nobody has to do the math or send the awkward text.
+
+PAY BACK WITHOUT THE HASSLE
+Siblings pay you back in Venmo, PayPal or Cash App with the amount already filled in, or mark "paid another way". Only the person who was paid can confirm it. No money ever passes through the app.
+
+ONE UPDATE FOR EVERYONE
+Write how your parent is doing once. Everyone sees it, and you can see who has read it.
+
+A RECORD THAT HOLDS UP
+Every hour, mile and cost is logged with its date and can't be edited or deleted afterward. Download anyone's record as a spreadsheet for a personal care agreement, Medicaid paperwork or a power-of-attorney accounting.
+
+PRIVATE TO YOUR FAMILY
+Only approved members of your family's circle see its information. New people who open your invite link wait until you approve them. No ads, no selling your data.
+
+SIMPLE TO START
+Sign in with a code sent to your email, no password. Start your family's circle and text one invite link to your siblings. Siblings join free.
+
+Carry Together is in beta and made by FieldVector LLC in North Carolina. We'd love your feedback: david@fieldvectorhq.com
+
+## Graphics (store/)
+- icon-512.png (512x512)
+- feature-graphic.png (1024x500)
+- phone-1-home.png … phone-5-record.png (1080x1920)

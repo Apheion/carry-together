@@ -31,3 +31,7 @@ The Play build wraps `docs/` in a Capacitor shell (`capacitor.config.json`, pack
 - Download it from the run's Artifacts on the Actions tab. Version code = workflow run number, so every upload is higher than the last.
 - In the app, sign-in uses the 6-digit code from the email (the Supabase email templates must include `{{ .Token }}`), invite links can be pasted, and Venmo/PayPal/Cash App links open in their own apps.
 - Invite and reminder links always point at the public web app, so siblings without the Android app can still join.
+
+## App tests
+
+`python3 tests/e2e/test_app.py` runs the real app from `docs/` in headless Chrome against an in-memory fake of Supabase (`tests/e2e/fake-supabase.js`, sample family in `fixtures.py`). It covers sign-in by code, creating a circle, invites (link and paste), approval, asks, costs, time, updates, paying back and confirming, CSV export, the Android-only paths (share sheet, app links, back button, file export) and a 360px layout check. The Android build workflow runs these first and stops if any fail. Needs `pip install playwright` and Google Chrome.

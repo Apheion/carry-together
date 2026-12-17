@@ -1,0 +1,76 @@
+// In-memory stand-in for supabase-js, used only by tests/e2e. The browser test swaps the CDN import for this file.
+// window.__FAKE = { me, db } is set by the test before the app loads. Tables are arrays of rows.
+const F = window.__FAKE || { me: null, db: {} };
+const db = F.db;
+for (const t of ['circles', 'members', 'invites', 'asks', 'costs', 'entries', 'updates', 'update_reads', 'payments', 'nudges']) db[t] ||= [];
+let n = 1000; const uid = () => 'id' + (++n);
+const now = () => new Date().toISOString();
+window.__calls = [];
+const listeners = [];
+let session = F.me ? { user: { id: F.me, email: F.me + '@example.com' } } : null;
+
+function builder(table) {
+  let rows = null, op = 'select', payload = null, filters = [], orders = [], lim = null, single = false, join = null;
+  const b = {
+    select(cols) { if (op === 'select') op = 'select'; if (/circles\(care_for\)/.test(cols || '')) join = 'circles'; return b; },
+    insert(p) { op = 'insert'; payload = p; return b; },
+    update(p) { op = 'update'; payload = p; return b; },
+    upsert(p) { op = 'upsert'; payload = p; return b; },
+    eq(k, v) { filters.push(r => r[k] === v); return b; },
+    neq(k, v) { filters.push(r => r[k] !== v); return b; },
+    is(k, v) { filters.push(r => (r[k] ?? null) === v); return b; },
+    in(k, vs) { filters.push(r => vs.includes(r[k])); return b; },
+    order(k, o = {}) { orders.push([k, o.ascending !== false]); return b; },
+    limit(x) { lim = x; return b; },
+    single() { single = true; return b; },
+    then(res, rej) { try { res(run()); } catch (e) { rej(e); } }
+  };
+  function run() {
+    window.__calls.push([table, op, payload]);
+    const T = db[table];
+    if (op === 'insert') {
+      const r = { id: uid(), created_at: now(), ...payload };
+      if (table === 'invites') r.token = 'tok-' + r.id;
+      if (table === 'payments' && r.status === 'confirmed') r.confirmed_at = now();
+      if (table === 'nudges') r.sent_at = now();
+      T.push(r); return { data: single ? r : [r], error: null };
+    }
+    let out = T.filter(r => filters.every(f => f(r)));
+    if (op === 'update') {
+      out.forEach(r => { Object.assign(r, payload); if (table === 'payments' && payload.status === 'confirmed') r.confirmed_at = now(); });
+      return { data: out, error: null };
+    }
+    if (op === 'upsert') { const p = payload; if (!T.some(r => r.update_id === p.update_id && r.user_id === p.user_id)) T.push({ ...p }); return { data: [p], error: null }; }
+    for (const [k, asc] of orders.slice().reverse()) out = out.slice().sort((a, b) => (String(a[k]) < String(b[k]) ? -1 : String(a[k]) > String(b[k]) ? 1 : 0) * (asc ? 1 : -1));
+    if (lim) out = out.slice(0, lim);
+    if (join) out = out.map(r => ({ ...r, circles: db.circles.find(c => c.id === r.circle_id) }));
+    out = out.map(r => ({ ...r }));
+    return { data: single ? out[0] : out, error: null };
+  }
+  return b;
+}
+
+const rpcs = {
+  create_circle({ p_care_for, p_name }) { const c = { id: uid(), care_for: p_care_for }; db.circles.push(c); db.members.push({ circle_id: c.id, user_id: session.user.id, display_name: p_name, role: 'caregiver', status: 'active', joined_at: now(), pay_handles: {} }); return c.id; },
+  accept_invite({ p_token, p_name }) { const i = db.invites.find(x => x.token === p_token); if (!i) throw { message: 'That invite link is no longer valid' }; db.members.push({ circle_id: i.circle_id, user_id: session.user.id, display_name: p_name, role: 'sibling', status: 'pending', joined_at: now(), pay_handles: {} }); return i.circle_id; },
+  decide_member({ p_circle, p_user, p_approve }) { const m = db.members.find(x => x.circle_id === p_circle && x.user_id === p_user); m.status = p_approve ? 'active' : 'removed'; },
+  remove_member({ p_circle, p_user }) { db.members.find(x => x.circle_id === p_circle && x.user_id === p_user).status = 'removed'; }
+};
+
+export function createClient() {
+  return {
+    auth: {
+      getSession: async () => ({ data: { session } }),
+      signInWithOtp: async a => { window.__calls.push(['auth', 'otp', a]); return { error: null }; },
+      verifyOtp: async a => {
+        window.__calls.push(['auth', 'verify', a]);
+        if (a.token !== '123456') return { error: { message: 'Token has expired or is invalid' } };
+        session = { user: { id: F.signInAs || 'new-user', email: a.email } }; listeners.forEach(f => f('SIGNED_IN')); return { error: null };
+      },
+      onAuthStateChange: f => { listeners.push(f); return { data: { subscription: { unsubscribe() {} } } }; },
+      signOut: async () => { session = null; listeners.forEach(f => f('SIGNED_OUT')); return { error: null }; }
+    },
+    from: builder,
+    rpc: async (name, args) => { window.__calls.push(['rpc', name, args]); try { return { data: rpcs[name](args), error: null }; } catch (e) { return { data: null, error: e }; } }
+  };
+}

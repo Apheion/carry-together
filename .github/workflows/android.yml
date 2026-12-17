@@ -7,7 +7,7 @@ name: Android build
 on:
   push:
     branches: [main]
-    paths: ['docs/**', 'assets/**', 'capacitor.config.json', 'package.json', '.github/workflows/android.yml']
+    paths: ['docs/**', 'tests/**', 'assets/**', 'capacitor.config.json', 'package.json', '.github/workflows/android.yml']
   workflow_dispatch:
 
 concurrency:
@@ -15,7 +15,23 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Money math tests
+        run: node tests/ledger.test.mjs
+      - name: App tests (headless Chrome, fake backend)
+        run: |
+          pip install --quiet playwright
+          python3 tests/e2e/test_app.py
+
   build:
+    needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:

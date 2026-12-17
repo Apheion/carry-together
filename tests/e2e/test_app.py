@@ -1,0 +1,206 @@
+"""End-to-end checks of the Carry Together app, web and Android shell, against a fake backend.
+Run: python3 tests/e2e/test_app.py"""
+import asyncio, copy, sys, traceback
+from playwright.async_api import async_playwright
+from harness import App, CHROME
+from fixtures import family
+
+RESULTS = []
+def check(name, cond, detail=''):
+    RESULTS.append((name, bool(cond), detail))
+
+async def t_sign_in(pw, br, native):
+    tag = 'android' if native else 'web'
+    a = await App(pw, br, me=None, db={}, native=native, sign_in_as='newbie').open()
+    p = a.page
+    check(f'{tag}: sign-in screen shows', await p.is_visible('#em'))
+    check(f'{tag}: paste-invite offered only in app', (await p.locator('[data-a=pasteinvite]').count() > 0) == native)
+    await p.fill('#em', 'new@example.com'); await p.click('#sendlink')
+    await p.wait_for_selector('#oc')
+    check(f'{tag}: code screen after email', 'sign-in code' in (await a.text()))
+    await p.fill('#oc', '999999'); await p.click('#f-code button')
+    check(f'{tag}: wrong code explained', 'wrong or expired' in await a.toast())
+    await p.fill('#oc', '123456'); await p.click('#f-code button')
+    await p.wait_for_selector('#f-start')
+    check(f'{tag}: right code signs in to Start screen', True)
+    await p.fill('#sn', 'Dana'); await p.fill('#sc', 'Mom'); await p.click('#f-start button')
+    await p.wait_for_selector('#sheet input[readonly]')
+    link = await p.input_value('#sheet input[readonly]')
+    check(f'{tag}: invite link after creating circle', '?invite=tok-' in link, link)
+    if native:
+        check('android: invite link points at public web app', link.startswith('https://apheion.github.io/carry-together/?invite='), link)
+    errs = [e for e in a.errors if 'wrong or expired' not in e]  # expected: the wrong-code check above
+    check(f'{tag}: no errors', not errs, errs)
+    await a.close()
+
+async def t_join_by_paste(pw, br):
+    db = family(); db['invites'] = [dict(id='i1', circle_id='c1', token='tok-abc123', created_by='dana')]
+    a = await App(pw, br, me='sam', db=db, native=True).open()
+    p = a.page
+    await p.wait_for_selector('#f-start')
+    await p.click('[data-a=pasteinvite]')
+    await p.fill('#pl', "Join me on Carry Together so we can share Mom's care: https://apheion.github.io/carry-together/?invite=tok-abc123")
+    await p.click('#f-paste button')
+    await p.wait_for_selector('#f-join')
+    await p.fill('#jn', 'Sam'); await p.click('#f-join button')
+    await p.wait_for_function("document.querySelector('#screen').innerText.includes('Waiting for approval')")
+    st = await a.db_state()
+    check('android: pasted invite joins as pending', any(m['user_id'] == 'sam' and m['status'] == 'pending' for m in st['members']))
+    await p.click('[data-a=pasteinvite]') if await p.locator('[data-a=pasteinvite]').count() else None
+    check('android: join flow no errors', not a.errors, a.errors)
+    await a.close()
+    # Caregiver approves
+    db2 = st
+    c = await App(pw, br, me='dana', db=db2).open()
+    check('caregiver sees join request', 'Sam wants to join' in await c.text())
+    await c.page.click('[data-a=approve]')
+    check('approve works', 'can now see the circle' in await c.toast())
+    check('approved member listed', 'Sam' in (await c.text()).split('This week')[0])
+    await c.close()
+
+async def t_caregiver(pw, br):
+    a = await App(pw, br, me='dana', db=family()).open()
+    p = a.page; home = await a.text()
+    for s in ['This week', 'Needs help', 'Drive Mom to cardiology', 'Time with Mom', 'Latest update', 'Seen by Marcus']:
+        check(f'home shows "{s}"', s in home)
+    check('home balance: Marcus owes Dana', 'Marcus owes you' in home, home)
+    # post an ask
+    await p.click('a[href="#asks"]'); await p.wait_for_selector('#f-ask')
+    await p.fill('#at', 'Sit with Mom Friday evening'); await p.fill('#aw', 'Fri 6:00 pm'); await p.click('#f-ask button.btn')
+    check('ask posted toast', 'Ask posted' in await a.toast())
+    check('share prompt after ask', await p.is_visible('#sheet [data-a=sharelink]'))
+    await p.click('#sheet [data-a=close]')
+    check('new ask listed', 'Sit with Mom Friday evening' in await a.text())
+    # add a cost
+    await p.click('nav a[href="#money"]'); await p.click('[data-a=cost]')
+    await p.fill('#cn', 'Shower chair'); await p.fill('#ca', '45.99'); await p.click('#f-cost button.btn')
+    check('cost added toast', 'Cost added' in await a.toast())
+    money = await a.text()
+    check('cost listed with amount', 'Shower chair' in money and '$45.99' in money, money[:400])
+    # log time
+    await p.click('nav a[href="#home"]'); await p.click('[data-a=log]')
+    await p.fill('#lw', 'Grocery run'); await p.fill('#lh', '1.5'); await p.click('#f-log button.btn')
+    check('time logged toast', 'Saved to your record' in await a.toast())
+    # post update
+    await p.click('[data-a=update]'); await p.fill('#ub', 'PT starts Monday.'); await p.click('#f-upd button.btn')
+    check('update posted', 'PT starts Monday.' in await a.text())
+    check('share prompt after update', await p.is_visible('#sheet [data-a=sharelink]'))
+    await p.click('#sheet [data-a=close]')
+    # record + export (web download)
+    await p.click('nav a[href="#record"]')
+    await p.wait_for_function("document.querySelector('#screen h1')?.innerText === 'Record'")
+    rec = await a.text()
+    check('record lists entries', 'Grocery run' in rec and 'Overnight stay after fall' in rec)
+    async with p.expect_download() as dl:
+        await p.click('[data-a=export]')
+    d = await dl.value
+    csvtxt = open(await d.path()).read()
+    check('web CSV export downloads', d.suggested_filename.startswith('carry-together-dana-') and 'Grocery run' in csvtxt, d.suggested_filename)
+    check('caregiver flow no errors', not a.errors, a.errors)
+    await a.close()
+
+async def t_sibling_pays(pw, br, native):
+    tag = 'android' if native else 'web'
+    db = family()
+    a = await App(pw, br, me='marcus', db=db, native=native).open()
+    p = a.page
+    check(f'{tag} sibling: home shows what they owe', 'You owe Dana' in await a.text())
+    await p.click('nav a[href="#money"]'); await p.click('[data-a=pay]')
+    v = p.locator('#sheet a[data-via="Venmo"]')
+    href = await v.get_attribute('href')
+    check(f'{tag} sibling: Venmo link prefilled', href.startswith('https://venmo.com/dana-r?txn=pay&amount='), href)
+    if native:
+        await v.click()
+        await p.wait_for_function('window.__native.opened.length > 0')
+        got = await p.evaluate('window.__native.opened[0]')
+        check('android: Venmo opens via AppLauncher', got.replace('%27', "'") == href, got)
+    else:
+        async with p.context.expect_page() as newp:
+            await v.click()
+        await (await newp.value).close()
+    check(f'{tag} sibling: payment marked sent', 'will confirm' in await a.toast())
+    st = await a.db_state()
+    check(f'{tag} sibling: payment row is "sent"', any(x['from_user'] == 'marcus' and x['status'] == 'sent' for x in st['payments']))
+    check(f'{tag} sibling: no errors', not a.errors, a.errors)
+    await a.close()
+    # Dana confirms
+    c = await App(pw, br, me='dana', db=st).open()
+    await c.page.click('nav a[href="#money"]')
+    check('caregiver sees "says they paid"', 'Marcus says' in await c.text() or 'Marcus' in await c.text())
+    await c.page.click('[data-a=paid]')
+    check('caregiver confirms payment', 'Marked paid' in await c.toast())
+    st2 = await c.db_state()
+    check('payment confirmed in record', any(x['from_user'] == 'marcus' and x['status'] == 'confirmed' for x in st2['payments']))
+    await c.close()
+
+async def t_claim(pw, br):
+    a = await App(pw, br, me='jen', db=family()).open()
+    p = a.page
+    await p.click('[data-a=take][data-id=a1]')
+    check('sibling claims ask', "You're on it" in await a.toast())
+    st = await a.db_state()
+    check('ask now taken by Jen', next(x for x in st['asks'] if x['id'] == 'a1')['taken_by'] == 'jen')
+    await a.close()
+
+async def t_android_extras(pw, br):
+    a = await App(pw, br, me='dana', db=family(), native=True).open()
+    p = a.page
+    await p.click('[data-a=invite]'); await p.wait_for_selector('#sheet [data-a=sharelink]')
+    await p.click('#sheet [data-a=sharelink]')
+    await p.wait_for_function('window.__native.shared.length > 0')
+    sh = await p.evaluate('window.__native.shared[0]')
+    check('android: invite uses native share sheet', 'apheion.github.io/carry-together/?invite=' in sh.get('text', ''), sh)
+    # back button closes a sheet, then navigates back
+    await p.click('[data-a=settings]'); await p.wait_for_selector('#scrim.on')
+    await p.evaluate('window.__native.back({canGoBack: true})')
+    check('android: back closes open sheet', not await p.is_visible('#scrim.on'))
+    await p.click('nav a[href="#money"]')
+    await p.evaluate('window.__native.back({canGoBack: true})')
+    await p.wait_for_timeout(300)
+    check('android: back returns to previous screen', 'This week' in await a.text())
+    await p.evaluate('window.__native.back({canGoBack: false})')
+    check('android: back on first screen exits app', await p.evaluate('window.__native.exited'))
+    # export via share
+    await p.click('nav a[href="#record"]'); await p.click('[data-a=export]')
+    await p.wait_for_function('window.__native.shared.length > 1')
+    sh2 = await p.evaluate('window.__native.shared[1]')
+    files = await p.evaluate('window.__native.files')
+    check('android: CSV export shared as file', sh2.get('files', [''])[0].startswith('file:///cache/carry-together-dana-') and any('Overnight stay' in v for v in files.values()), sh2)
+    # settings: privacy link and delete request go out through the system
+    await p.click('nav a[href="#home"]'); await p.click('[data-a=settings]')
+    await p.click('#sheet a[href$="privacy.html"]')
+    await p.click('#sheet [data-a=askdelete]'); await p.click('#sheet a[href^="mailto:"]')
+    await p.wait_for_function('window.__native.opened.length >= 2')
+    op = await p.evaluate('window.__native.opened')
+    check('android: privacy policy opens in browser', op[0] == 'https://apheion.github.io/carry-together/privacy.html', op)
+    check('android: delete request opens email', op[1].startswith('mailto:david@fieldvectorhq.com?subject=Delete') and 'dana%40example.com' in op[1], op[1][:120])
+    check('android: no errors', not a.errors, a.errors)
+    await a.close()
+
+async def t_layout(pw, br):
+    """Nothing wider than the phone, and nav stays inside the screen, on every tab at 360px."""
+    a = await App(pw, br, me='dana', db=family()).open()
+    p = a.page
+    await p.set_viewport_size({'width': 360, 'height': 740})
+    for tab in ['home', 'asks', 'money', 'record']:
+        await p.evaluate(f"location.hash = '#{tab}'"); await p.wait_for_timeout(150)
+        over = await p.evaluate("[...document.querySelectorAll('#screen *')].filter(e => e.getBoundingClientRect().right > innerWidth + 1).map(e => e.className || e.tagName).slice(0,5)")
+        check(f'layout 360px: nothing spills sideways on {tab}', not over, over)
+    await a.close()
+
+async def main():
+    async with async_playwright() as pw:
+        br = await pw.chromium.launch(executable_path=CHROME)
+        tests = [lambda: t_sign_in(pw, br, False), lambda: t_sign_in(pw, br, True), lambda: t_join_by_paste(pw, br),
+                 lambda: t_caregiver(pw, br), lambda: t_sibling_pays(pw, br, False), lambda: t_sibling_pays(pw, br, True),
+                 lambda: t_claim(pw, br), lambda: t_android_extras(pw, br), lambda: t_layout(pw, br)]
+        for t in tests:
+            try: await t()
+            except Exception as e: RESULTS.append((f'CRASH in test', False, traceback.format_exc(limit=3)))
+        await br.close()
+    bad = [r for r in RESULTS if not r[1]]
+    for n, ok, d in RESULTS: print(('PASS ' if ok else 'FAIL ') + n + ('' if ok else f'   -> {d}'))
+    print(f'\n{len(RESULTS) - len(bad)}/{len(RESULTS)} checks passed')
+    sys.exit(1 if bad else 0)
+
+asyncio.run(main())

@@ -8,9 +8,13 @@ const sb = createClient(SUPABASE_URL, SUPABASE_KEY, {
 
 /* ---------- Android app (Capacitor) ---------- */
 // In the Play Store build the same code runs inside a native shell. These plugins exist only there.
+// The native bridge Capacitor injects has nativePromise and addListener but not registerPlugin
+// (that lives in @capacitor/core, which we don't bundle), so calls go straight to the bridge.
 const CAP = window.Capacitor;
-const NATIVE = !!CAP?.isNativePlatform?.();
-const plugin = n => NATIVE ? CAP.registerPlugin(n) : null;
+const NATIVE = !!CAP?.isNativePlatform?.() && typeof CAP.nativePromise === 'function';
+const plugin = n => !NATIVE ? null : new Proxy({}, { get: (_, m) => m === 'addListener'
+  ? (ev, cb) => CAP.addListener(n, ev, cb)
+  : (opts = {}) => CAP.nativePromise(n, m, opts) });
 const NShare = plugin('Share'), NFiles = plugin('Filesystem'), NApp = plugin('App'), NLaunch = plugin('AppLauncher');
 const PUBLIC_URL = 'https://apheion.github.io/carry-together/';
 const SUPPORT_EMAIL = 'david@fieldvectorhq.com';
@@ -482,6 +486,13 @@ document.addEventListener('submit', async e => {
 });
 
 boot();
+
+/* ---------- Android status bar: light icons on dark theme, dark icons on light ---------- */
+if (NATIVE) {
+  const dark = matchMedia('(prefers-color-scheme: dark)');
+  const setBars = () => CAP.nativePromise('SystemBars', 'setStyle', { style: dark.matches ? 'DARK' : 'LIGHT' }).catch(() => {});
+  setBars(); dark.addEventListener?.('change', setBars);
+}
 
 /* ---------- Android back button ---------- */
 if (NATIVE) NApp.addListener('backButton', ({ canGoBack }) => {

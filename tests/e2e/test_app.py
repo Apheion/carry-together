@@ -2,7 +2,7 @@
 Run: python3 tests/e2e/test_app.py"""
 import asyncio, copy, sys, traceback
 from playwright.async_api import async_playwright
-from harness import App, CHROME
+from harness import App, CHROME, APP, route
 from fixtures import family
 
 RESULTS = []
@@ -200,8 +200,23 @@ async def t_android_extras(pw, br):
     op = await p.evaluate('window.__native.opened')
     check('android: privacy policy opens in browser', op[0] == 'https://apheion.github.io/carry-together/privacy.html', op)
     check('android: delete request opens email', op[1].startswith('mailto:david@fieldvectorhq.com?subject=Delete') and 'dana%40example.com' in op[1], op[1][:120])
+    check('android: status bar style set for the theme', (await p.evaluate('window.__native.bars'))[:1] == ['LIGHT'])
     check('android: no errors', not a.errors, a.errors)
     await a.close()
+
+async def t_stuck(pw, br):
+    """If app.js can't start, people get a retry instead of an endless Loading screen."""
+    a = App(pw, br, me='dana', db=family())
+    a.ctx = await br.new_context(viewport={'width': 390, 'height': 844})
+    async def broken(r):
+        if r.request.url.endswith('/app.js'): return await r.fulfill(body='throw new Error("boom")', content_type='text/javascript')
+        return await route(r)
+    await a.ctx.route('**/*', broken)
+    a.page = await a.ctx.new_page()
+    await a.page.goto(APP + 'index.html#home')
+    await a.page.wait_for_selector('#screen button.btn', timeout=8000)
+    check('startup failure shows Try again instead of endless Loading', 'Try again' in await a.text())
+    await a.ctx.close()
 
 async def t_layout(pw, br):
     """Nothing wider than the phone, and nav stays inside the screen, on every tab at 360px."""
@@ -219,7 +234,7 @@ async def main():
         br = await pw.chromium.launch(executable_path=CHROME)
         tests = [lambda: t_reviewer(pw, br), lambda: t_sign_in(pw, br, False), lambda: t_sign_in(pw, br, True), lambda: t_join_by_paste(pw, br),
                  lambda: t_caregiver(pw, br), lambda: t_sibling_pays(pw, br, False), lambda: t_sibling_pays(pw, br, True),
-                 lambda: t_claim(pw, br), lambda: t_android_extras(pw, br), lambda: t_layout(pw, br)]
+                 lambda: t_claim(pw, br), lambda: t_android_extras(pw, br), lambda: t_stuck(pw, br), lambda: t_layout(pw, br)]
         for t in tests:
             try: await t()
             except Exception as e: RESULTS.append((f'CRASH in test', False, traceback.format_exc(limit=3)))

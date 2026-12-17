@@ -26,6 +26,18 @@
   <div class="scrim" id="scrim"><div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title"></div></div>
   <div class="toast" id="toast" role="status"></div>
 </div>
+<script>
+  // Safety net: if app.js fails to start (network, script error), don't leave people on "Loading…" forever.
+  (function () {
+    function stuck(msg) {
+      var m = document.getElementById('screen');
+      if (!m || !/Loading/.test(m.textContent)) return;
+      m.innerHTML = '<div class="center"><div class="brand">Carry Together</div><p>' + (msg || "We couldn't start the app.") + '</p><button class="btn" onclick="location.reload()">Try again</button></div>';
+    }
+    window.addEventListener('error', function () { setTimeout(function () { stuck("Something went wrong while starting. Check your connection and try again."); }, 1500); });
+    setTimeout(function () { stuck("This is taking too long. Check your connection and try again."); }, 12000);
+  })();
+</script>
 <script type="module" src="app.js"></script>
 </body>
 </html>

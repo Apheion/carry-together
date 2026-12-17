@@ -33,6 +33,8 @@ jobs:
   build:
     needs: test
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     timeout-minutes: 30
     env:
       VERSION_CODE: ${{ github.run_number }}
@@ -120,3 +122,13 @@ jobs:
             carry-together-${{ env.VERSION_NAME }}-debug.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish the bundle to the builds branch (for uploading to Play)
+        if: env.HAS_KEY == 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/b" && cp "carry-together-$VERSION_NAME.aab" "$RUNNER_TEMP/b/"
+          cd "$RUNNER_TEMP/b"
+          git init -q -b builds
+          git config user.name "github-actions"; git config user.email "github-actions@users.noreply.github.com"
+          git add . && git commit -qm "Build $VERSION_NAME"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" builds

@@ -10,14 +10,20 @@ CHROME = '/usr/bin/google-chrome'
 # Fonts can't be fetched here, so map the app's fonts to local Inter.
 FONT_CSS = "@font-face{font-family:Manrope;src:local('Inter Display Bold'),local('Inter Bold');font-weight:600 800}"
 
-NATIVE_JS = """window.__native = {opened: [], shared: [], files: {}, back: null, exited: false};
-window.Capacitor = {isNativePlatform: () => true, registerPlugin: n => ({
-  share: async a => { __native.shared.push(a); },
-  openUrl: async a => { __native.opened.push(a.url); },
-  writeFile: async a => { __native.files[a.path] = a.data; return {uri: 'file:///cache/' + a.path}; },
-  addListener: (ev, f) => { if (ev === 'backButton') __native.back = f; },
-  exitApp: () => { __native.exited = true; }
-})};"""
+NATIVE_JS = """window.__native = {opened: [], shared: [], files: {}, back: null, exited: false, bars: []};
+// Mirrors Capacitor's injected native bridge: isNativePlatform, nativePromise, addListener. No registerPlugin.
+window.Capacitor = {isNativePlatform: () => true, getPlatform: () => 'android',
+  nativePromise: async (plugin, method, o) => {
+    const k = plugin + '.' + method;
+    if (k === 'Share.share') { __native.shared.push(o); return {}; }
+    if (k === 'AppLauncher.openUrl') { __native.opened.push(o.url); return {completed: true}; }
+    if (k === 'Filesystem.writeFile') { __native.files[o.path] = o.data; return {uri: 'file:///cache/' + o.path}; }
+    if (k === 'SystemBars.setStyle') { __native.bars.push(o.style); return {}; }
+    if (k === 'App.exitApp') { __native.exited = true; return {}; }
+    throw new Error('Unhandled native call ' + k);
+  },
+  addListener: (plugin, ev, f) => { if (plugin === 'App' && ev === 'backButton') __native.back = f; return 'cb1'; }
+};"""
 
 async def route(r):
     url = r.request.url

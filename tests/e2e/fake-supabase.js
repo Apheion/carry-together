@@ -62,6 +62,11 @@ export function createClient() {
     auth: {
       getSession: async () => ({ data: { session } }),
       signInWithOtp: async a => { window.__calls.push(['auth', 'otp', a]); return { error: null }; },
+      signInWithPassword: async a => {
+        window.__calls.push(['auth', 'password', a.email]);
+        if (a.email !== 'review@fieldvectorhq.com' || a.password !== 'test-review-pass') return { error: { message: 'Invalid login credentials' } };
+        session = { user: { id: F.signInAs || 'reviewer', email: a.email } }; listeners.forEach(f => f('SIGNED_IN')); return { error: null };
+      },
       verifyOtp: async a => {
         window.__calls.push(['auth', 'verify', a]);
         if (a.token !== '123456') return { error: { message: 'Token has expired or is invalid' } };

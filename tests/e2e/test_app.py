@@ -33,6 +33,32 @@ async def t_sign_in(pw, br, native):
     check(f'{tag}: no errors', not errs, errs)
     await a.close()
 
+async def t_reviewer(pw, br):
+    db = family()
+    for m in db['members']:
+        if m['user_id'] == 'dana': m['user_id'] = 'reviewer'
+    for k in ['asks', 'costs', 'entries', 'updates', 'payments']:
+        for r in db[k]:
+            for f in ['created_by', 'paid_by', 'user_id', 'author', 'to_user', 'from_user', 'taken_by']:
+                if r.get(f) == 'dana': r[f] = 'reviewer'
+    a = await App(pw, br, me=None, db=db, native=True, sign_in_as='reviewer').open()
+    p = a.page
+    await p.fill('#em', 'Review@FieldVectorHQ.com'); await p.click('#sendlink')
+    await p.wait_for_selector('#pw')
+    check('reviewer email asks for a password, sends no code', not any(c[1] == 'otp' for c in await p.evaluate('window.__calls')))
+    await p.fill('#pw', 'wrong'); await p.click('#sendlink')
+    check('reviewer wrong password explained', 'not right' in await a.toast())
+    await p.fill('#pw', 'test-review-pass'); await p.click('#sendlink')
+    await p.wait_for_function("document.querySelector('#screen').innerText.includes('This week')")
+    check('reviewer signs in to the sample family', 'Drive Mom to cardiology' in await a.text())
+    errs = [e for e in a.errors if 'not right' not in e]
+    check('reviewer: no errors', not errs, errs)
+    await a.close()
+    b = await App(pw, br, me=None, db={}).open()
+    await b.page.fill('#em', 'someone@example.com'); await b.page.click('#sendlink'); await b.page.wait_for_selector('#oc')
+    check('other emails still get a code, no password box', await b.page.locator('#pw').count() == 0)
+    await b.close()
+
 async def t_join_by_paste(pw, br):
     db = family(); db['invites'] = [dict(id='i1', circle_id='c1', token='tok-abc123', created_by='dana')]
     a = await App(pw, br, me='sam', db=db, native=True).open()
@@ -191,7 +217,7 @@ async def t_layout(pw, br):
 async def main():
     async with async_playwright() as pw:
         br = await pw.chromium.launch(executable_path=CHROME)
-        tests = [lambda: t_sign_in(pw, br, False), lambda: t_sign_in(pw, br, True), lambda: t_join_by_paste(pw, br),
+        tests = [lambda: t_reviewer(pw, br), lambda: t_sign_in(pw, br, False), lambda: t_sign_in(pw, br, True), lambda: t_join_by_paste(pw, br),
                  lambda: t_caregiver(pw, br), lambda: t_sibling_pays(pw, br, False), lambda: t_sibling_pays(pw, br, True),
                  lambda: t_claim(pw, br), lambda: t_android_extras(pw, br), lambda: t_layout(pw, br)]
         for t in tests:

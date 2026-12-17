@@ -14,6 +14,8 @@ const plugin = n => NATIVE ? CAP.registerPlugin(n) : null;
 const NShare = plugin('Share'), NFiles = plugin('Filesystem'), NApp = plugin('App'), NLaunch = plugin('AppLauncher');
 const PUBLIC_URL = 'https://apheion.github.io/carry-together/';
 const SUPPORT_EMAIL = 'david@fieldvectorhq.com';
+// Google Play's reviewers can't receive our emailed codes, so this one demo account signs in with a password instead.
+const REVIEW_EMAIL = 'review@fieldvectorhq.com';
 
 /* ---------- small helpers ---------- */
 const $ = s => document.querySelector(s);
@@ -412,6 +414,12 @@ document.addEventListener('submit', async e => {
   try {
     if (f.id === 'f-signin') {
       const email = $('#em').value.trim();
+      if (email.toLowerCase() === REVIEW_EMAIL) {
+        if (!$('#pw')) { $('#sendlink').insertAdjacentHTML('beforebegin', '<div class="field"><label for="pw">Password</label><input id="pw" type="password" required autocomplete="current-password"></div>'); $('#sendlink').textContent = 'Sign in'; $('#pw').focus(); return; }
+        const { error } = await sb.auth.signInWithPassword({ email: REVIEW_EMAIL, password: $('#pw').value });
+        if (error) throw new Error('That password is not right');
+        return;
+      }
       const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: appUrl() } });
       if (error) throw error;
       return viewSignIn(email);

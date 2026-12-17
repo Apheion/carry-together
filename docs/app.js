@@ -1,6 +1,6 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
-import { balances, hoursByMember, csv, payLink } from './ledger.js';
+import { balances, sharers, hoursByMember, csv, payLink } from './ledger.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'implicit' }
@@ -32,6 +32,25 @@ const monthName = () => new Date().toLocaleDateString('en-US', { month: 'long' }
 // Plain dates ("2026-12-16") are calendar days; full timestamps are shown in the phone's own time zone.
 const localISO = v => { if (String(v).length <= 10) return String(v); const d = new Date(v); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 const short = iso => { const [y, m, d] = localISO(iso).split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); };
+// Medication times are stored as 24-hour "08:00" and shown as "8:00 am"
+const clock = t => { const [h, m] = t.split(':').map(Number); return `${h % 12 || 12}:${pad(m)} ${h < 12 ? 'am' : 'pm'}`; };
+const timeOf = ts => { const d = new Date(ts); return clock(`${d.getHours()}:${pad(d.getMinutes())}`); };
+function parseTimes(v) {
+  const parts = String(v).toLowerCase().replace(/\band\b/g, ',').split(/[,;/]+/).map(x => x.trim()).filter(Boolean);
+  const out = [];
+  for (const x of parts) {
+    if (/^(noon|midday)$/.test(x)) { out.push('12:00'); continue; }
+    if (/^(midnight)$/.test(x)) { out.push('00:00'); continue; }
+    const m = x.replace(/\./g, '').match(/^(\d{1,2})(?::?(\d{2}))?\s*(am|pm|a|p)?$/);
+    if (!m) throw new Error(`I couldn't read the time "${x}". Try something like 8am, 8pm.`);
+    let h = +m[1]; const mi = +(m[2] || 0), ap = m[3]?.[0];
+    if (mi > 59 || h > 23 || (ap && (h < 1 || h > 12))) throw new Error(`"${x}" isn't a time of day.`);
+    if (ap === 'p' && h < 12) h += 12; if (ap === 'a' && h === 12) h = 0;
+    out.push(`${pad(h)}:${pad(mi)}`);
+  }
+  if (!out.length) throw new Error('Add at least one time, like 8am');
+  return [...new Set(out)].sort().slice(0, 6);
+}
 const ago = ts => { const s = (Date.now() - new Date(ts)) / 1000; if (s < 90) return 'just now'; if (s < 3600) return Math.round(s / 60) + 'm ago'; if (s < 86400) return Math.round(s / 3600) + 'h ago'; return short(ts); };
 const store = { get(k) { try { return localStorage.getItem(k) } catch { return null } }, set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v) } catch {} } };
 async function q(p) { const { data, error } = await p; if (error) throw error; return data; }
@@ -95,19 +114,21 @@ async function loadCircles() {
 
 async function loadData() {
   const c = S.circleId;
-  const [members, asks, costs, entries, updates, payments, nudges] = await Promise.all([
+  const [members, asks, costs, entries, updates, payments, nudges, meds, doses] = await Promise.all([
     q(sb.from('members').select('*').eq('circle_id', c).neq('status', 'removed').order('joined_at')),
     q(sb.from('asks').select('*').eq('circle_id', c).order('created_at', { ascending: false })),
     q(sb.from('costs').select('*').eq('circle_id', c).order('spent_on', { ascending: false })),
     q(sb.from('entries').select('*').eq('circle_id', c).order('entry_date', { ascending: false }).order('created_at', { ascending: false })),
     q(sb.from('updates').select('*').eq('circle_id', c).order('created_at', { ascending: false }).limit(20)),
     q(sb.from('payments').select('*').eq('circle_id', c).order('created_at', { ascending: false })),
-    q(sb.from('nudges').select('*').eq('circle_id', c).order('sent_at', { ascending: false }))
+    q(sb.from('nudges').select('*').eq('circle_id', c).order('sent_at', { ascending: false })),
+    q(sb.from('meds').select('*').eq('circle_id', c).order('created_at')),
+    q(sb.from('doses').select('*').eq('circle_id', c).order('given_at', { ascending: false }))
   ]);
   const ids = updates.map(u => u.id);
   const reads = ids.length ? await q(sb.from('update_reads').select('*').in('update_id', ids)) : [];
   const all = await q(sb.from('members').select('user_id, display_name, status').eq('circle_id', c));
-  S.d = { members: members.filter(m => m.status === 'active'), pending: members.filter(m => m.status === 'pending'), all, asks, costs, entries, updates, payments, nudges, reads };
+  S.d = { members: members.filter(m => m.status === 'active'), pending: members.filter(m => m.status === 'pending'), all, asks, costs, entries, updates, payments, nudges, reads, meds, doses };
   if (!S.recSel || !members.some(m => m.user_id === S.recSel)) S.recSel = S.uid;
 }
 
@@ -117,6 +138,9 @@ const nm = id => id === S.uid ? 'You' : plain(id);
 const plain = id => S.d.all.find(m => m.user_id === id)?.display_name || 'Someone';
 const careFor = () => S.circles.find(c => c.circle_id === S.circleId)?.circles?.care_for || 'Mom';
 const others = () => S.d.members.filter(m => m.user_id !== S.uid);
+const inSplit = id => S.d.members.find(m => m.user_id === id)?.shares_costs !== false;
+const canStop = med => med.created_by === S.uid || isCaregiver();
+const medLabel = med => med.name + (med.dose ? ' · ' + med.dose : '');
 
 /* ---------- boot ---------- */
 async function boot() {
@@ -222,6 +246,7 @@ const V = {
     return `<div class="top"><div class="grow"><div class="eyebrow">Caring for ${esc(careFor())} · ${d.members.map(m => esc(m.display_name)).join(', ')}</div><h1>This week</h1></div><button class="btn" data-a="log">+ Log time</button></div>
     ${isCaregiver() ? d.pending.map(p => `<section class="card warm"><div class="t">${esc(p.display_name)} wants to join</div><div class="m">They opened your invite link and signed in as a new member. Only approve people you know.</div><div class="pair"><button class="ghost amb" data-a="decline" data-id="${p.user_id}">Decline</button><button class="btn amb" data-a="approve" data-id="${p.user_id}">Approve</button></div></section>`).join('') : ''}
     ${d.members.length < 2 && !d.pending.length ? `<section class="card warm"><div class="t">Invite your helpers</div><div class="m">Carry Together works once everyone helping is in. Send one link by text.</div><button class="btn amb wide" data-a="invite">Get the invite link</button></section>` : ''}
+    ${medsCard()}
     <section class="card"><div class="head"><h2>Needs help</h2><a class="link" href="#asks">Ask for help</a></div>
       ${open.length ? open.map(a => `<div class="row"><div class="grow"><div class="t">${esc(a.title)}</div><div class="m">${esc(a.when_text || 'Any time')} · asked by ${esc(nm(a.created_by))}</div></div>${a.created_by === S.uid ? '' : `<button class="ghost" data-a="take" data-id="${a.id}">I'll do it</button>`}</div>`).join(hr) : '<div class="empty">Nothing open right now.</div>'}
     </section>
@@ -234,6 +259,7 @@ const V = {
     <section class="card"><div class="head"><h2>Latest update</h2><span class="m">${u ? esc(nm(u.author)) + ' · ' + ago(u.created_at) : ''}</span></div>
       ${u ? `<p style="margin:0;white-space:pre-line">${esc(u.body)}</p><div class="m">${seen.length ? 'Seen by ' + seen.map(esc).join(', ') : 'Not seen yet'}</div>` : '<div class="empty">Write one update instead of five texts.</div>'}
       <button class="ghost wide" data-a="update">Post an update to everyone</button></section>
+    ${S.d.meds.some(x => x.active) ? '' : '<button class="link" data-a="meds" style="align-self:center">Track a medication</button>'}
     <div class="pair"><button class="link" data-a="invite">Invite someone</button><button class="link" data-a="settings">Settings</button></div>`;
   },
   asks() {
@@ -257,7 +283,7 @@ const V = {
     const lastNudge = id => d.nudges.find(n => n.to_user === id && n.from_user === S.uid);
     const confirmed = d.payments.filter(p => p.status === 'confirmed');
     return `<div class="top"><div class="grow"><div class="eyebrow">Caring for ${esc(careFor())}</div><h1>Money</h1></div><button class="btn" data-a="cost">+ Add cost</button></div>
-    <section class="card"><div class="m">Shared costs so far · split evenly between ${d.members.length} people</div><div class="big">${usd(L.total)}</div><div class="m">${usd(L.share)} each</div></section>
+    <section class="card"><div class="m">Shared costs so far · split evenly between ${sharers(d.members).length} ${sharers(d.members).length === 1 ? 'person' : 'people'}</div><div class="big">${usd(L.total)}</div><div class="m">${usd(L.share)} each${d.members.some(m => m.shares_costs === false) ? ` · not in the split: ${d.members.filter(m => m.shares_costs === false).map(m => esc(nm(m.user_id))).join(', ')}` : ''}</div></section>
     ${mine.map(o => { const p = pending(o.from, o.to); return p ?
       `<section class="card done"><div class="t">You sent ${usd(p.amount_cents)} to ${esc(plain(o.to))} by ${esc(p.via)}</div><div class="m">${esc(plain(o.to))} will confirm when it arrives. Only the person paid can mark it settled.</div></section>` :
       `<section class="card warm"><div class="m" style="color:var(--amber);font-weight:600">Your share</div><div class="big">You owe ${esc(plain(o.to))} ${usd(o.cents)}</div><button class="btn amb wide" data-a="pay" data-to="${o.to}" data-c="${o.cents}">Pay ${esc(plain(o.to))}</button></section>`; }).join('')}
@@ -291,8 +317,31 @@ function recordItems(m) {
   return [
     ...d.entries.filter(e => e.user_id === m).map(e => ({ date: e.entry_date, what: e.what, meta: [e.hours ? +e.hours + (+e.hours === 1 ? ' hr' : ' hrs') : '', e.miles ? +e.miles + ' mi' : '', 'logged ' + short(e.created_at)].filter(Boolean).join(' · '), hours: e.hours, miles: e.miles, amount: '' })),
     ...d.costs.filter(c => c.paid_by === m).map(c => ({ date: c.spent_on, what: c.name, meta: usd(c.amount_cents) + ' shared cost', hours: '', miles: '', amount: (c.amount_cents / 100).toFixed(2) })),
+    ...d.doses.filter(x => x.given_by === m).map(x => { const med = d.meds.find(k => k.id === x.med_id); return { date: x.due_date, what: 'Gave ' + (med?.name || 'a medication'), meta: [med?.dose, clock(x.slot) + ' dose', 'given ' + timeOf(x.given_at)].filter(Boolean).join(' · '), hours: '', miles: '', amount: '' }; }),
     ...d.payments.filter(p => p.status === 'confirmed' && (p.from_user === m || p.to_user === m)).map(p => ({ date: localISO(p.confirmed_at || p.created_at), what: p.from_user === m ? 'Repaid ' + plain(p.to_user) : 'Repaid by ' + plain(p.from_user), meta: usd(p.amount_cents) + ' · ' + p.via, hours: '', miles: '', amount: ((p.from_user === m ? -1 : 1) * p.amount_cents / 100).toFixed(2) }))
   ].sort((a, b) => b.date.localeCompare(a.date));
+}
+
+function costSplitNote() {
+  const sh = sharers(S.d.members).filter(m => m.user_id !== S.uid).map(m => esc(m.display_name));
+  if (!inSplit(S.uid)) return `Paid by you. You're not in the cost split, so ${sh.join(' and ') || 'the others'} will pay you back in full.`;
+  return `Paid by you. Split evenly with ${sh.join(' and ') || 'everyone in the cost split once they join'}.`;
+}
+
+// Today's doses: every time of every active medication, and who gave it
+function medsCard() {
+  const d = S.d, active = d.meds.filter(m => m.active);
+  if (!active.length) return '';
+  const today = todayISO(), now = new Date(), nowHM = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  const slots = active.flatMap(med => med.times.map(t => ({ med, t, given: d.doses.find(x => x.med_id === med.id && x.due_date === today && x.slot === t) })))
+    .sort((a, b) => a.t.localeCompare(b.t) || a.med.name.localeCompare(b.med.name));
+  const row = ({ med, t, given }) => {
+    const late = !given && t <= nowHM, undo = given && given.given_by === S.uid && Date.now() - new Date(given.given_at) < 9.5 * 60e3;
+    return `<div class="row"><div style="width:64px;flex:none;font-size:13px;font-weight:600;color:${late ? 'var(--amber)' : 'var(--teal)'}">${clock(t)}</div><div class="grow"><div class="t">${esc(medLabel(med))}</div><div class="m"${late ? ' style="color:var(--amber);font-weight:600"' : ''}>${given ? `Given by ${esc(nm(given.given_by))} at ${timeOf(given.given_at)}` : late ? 'Due, not given yet' : 'Later today'}</div></div>${given ? (undo ? `<button class="ghost" data-a="undodose" data-id="${given.id}">Undo</button>` : '') : `<button class="${late ? 'btn amb' : 'ghost'}" data-a="gave" data-med="${med.id}" data-t="${t}">Gave it</button>`}</div>`;
+  };
+  return `<section class="card"><div class="head"><h2>Medications today</h2><button class="link" data-a="meds">Manage</button></div>
+    ${slots.map(row).join(hr)}
+    <div class="m">Tap “Gave it” right after giving a dose so nobody gives it twice.</div></section>`;
 }
 
 async function markRead() {
@@ -319,12 +368,23 @@ const Sheets = {
       ${field('cn', 'What it was for', 'required maxlength="80" placeholder="e.g. Pharmacy copays"')}
       ${field('ca', 'Amount ($)', 'type="number" min="0.01" step="0.01" inputmode="decimal" required')}
       ${field('cd', 'Date', `type="date" value="${todayISO()}" max="${todayISO()}" required`)}
-      <div class="m">Paid by you. Split evenly with ${others().map(o => esc(o.display_name)).join(' and ') || 'everyone else once they join'}.</div>
+      <div class="m">${costSplitNote()}</div>
       <div class="pair">${cancel}<button class="btn">Add cost</button></div></form>`);
   },
   update() {
     sheet(`${head('Update everyone')}<form id="f-upd" class="card" style="padding:0;border:0"><div class="field"><label for="ub">Write it once; everyone sees it here</label><textarea id="ub" required maxlength="2000" placeholder="How is ${esc(careFor())} this week?"></textarea></div>
       <div class="pair">${cancel}<button class="btn">Post</button></div></form>`);
+  },
+  meds() {
+    const active = S.d.meds.filter(m => m.active);
+    sheet(`${head(`${esc(careFor())}'s medications`)}
+      ${active.length ? `<div class="list">${active.map(m => `<div class="row"><div class="grow"><div class="t">${esc(medLabel(m))}</div><div class="m">${m.times.map(clock).join(', ')} · added by ${esc(nm(m.created_by))}</div></div>${canStop(m) ? `<button class="ghost amb" data-a="askstopmed" data-id="${m.id}">Stop</button>` : ''}</div>`).join('')}</div>` : '<p class="m" style="margin:0">List each medication and the times it\'s due. Everyone in the circle sees today\'s doses on Home and who gave each one.</p>'}
+      <form id="f-med" class="card" style="padding:0;border:0"><h2 style="font-size:17px;margin:4px 0 0">Add a medication</h2>
+      ${field('mn', 'Name', 'required maxlength="80" placeholder="e.g. Carprofen"')}
+      ${field('md', 'Dose and how to give it (optional)', 'maxlength="60" placeholder="e.g. 75 mg, with food"')}
+      ${field('mt', 'Times each day', 'required maxlength="60" placeholder="e.g. 8am, 8pm"')}
+      <div class="m">Carry Together doesn't send reminders or check doses. Follow the label or the doctor's or vet's instructions.</div>
+      <div class="pair"><button type="button" class="ghost" data-a="close">Done</button><button class="btn">Add</button></div></form>`);
   },
   async invite() {
     try {
@@ -356,7 +416,8 @@ const Sheets = {
       ${field('hc', 'Cash App', `maxlength="40" placeholder="$yourname" value="${esc(h['Cash App'] || '')}"`)}
       <div class="pair">${cancel}<button class="btn">Save</button></div></form>
       <div class="field"><label>People in this circle</label>
-      <div class="list">${S.d.members.map(p => `<div class="row"><div class="grow"><div class="t">${esc(p.display_name)}${p.user_id === S.uid ? ' (you)' : ''}</div><div class="m">${p.role === 'caregiver' ? 'Caregiver' : 'Helper'}</div></div>${p.user_id === S.uid ? (isCaregiver() ? '' : `<button class="ghost amb" data-a="askleave">Leave</button>`) : (isCaregiver() ? `<button class="ghost amb" data-a="askremove" data-id="${p.user_id}">Remove</button>` : '')}</div>`).join('')}</div></div>
+      <div class="list">${S.d.members.map(p => `<div class="row"><div class="grow"><div class="t">${esc(p.display_name)}${p.user_id === S.uid ? ' (you)' : ''}</div><div class="m">${p.role === 'caregiver' ? 'Caregiver' : 'Helper'}${isCaregiver() ? '' : p.shares_costs === false ? ' · not in the cost split' : ''}</div>${isCaregiver() ? `<label class="m" style="display:flex;align-items:center;gap:8px;min-height:44px"><input type="checkbox" data-a="split" data-id="${p.user_id}" ${p.shares_costs !== false ? 'checked' : ''} style="width:22px;height:22px;margin:0;accent-color:var(--teal)"> Shares costs</label>` : ''}</div>${p.user_id === S.uid ? (isCaregiver() ? '' : `<button class="ghost amb" data-a="askleave">Leave</button>`) : (isCaregiver() ? `<button class="ghost amb" data-a="askremove" data-id="${p.user_id}">Remove</button>` : '')}</div>`).join('')}</div></div>
+      ${isCaregiver() ? '<div class="m">Turn off “Shares costs” for a babysitter or paid helper. They owe no share, but still get paid back for anything they buy.</div>' : ''}
       <div class="m">Signed in as ${esc(S.session.user.email)}</div>
       ${S.circles.length > 1 ? `<div class="field"><label>Switch circle</label>${S.circles.map(c => `<button class="ghost" data-a="switch" data-id="${c.circle_id}">${esc(c.circles?.care_for || 'Circle')}${c.circle_id === S.circleId ? ' (current)' : ''}</button>`).join('')}</div>` : ''}
       <div class="pair"><button class="link" data-a="signout">Sign out</button><a class="link" href="${PUBLIC_URL}privacy.html" target="_blank" rel="noopener">Privacy policy</a></div>
@@ -393,6 +454,33 @@ document.addEventListener('click', async e => {
     case 'noinvite': store.set('ct-invite', null); return boot();
     case 'switch': store.set('ct-circle', b.dataset.id); closeSheet(); S.circleId = b.dataset.id; return act(async () => {}, 'Switched circle');
     case 'log': return Sheets.log();
+    case 'meds': return Sheets.meds();
+    case 'gave':
+      busy(b, true);
+      return act(async () => {
+        try { await q(sb.from('doses').insert({ circle_id: S.circleId, med_id: b.dataset.med, due_date: todayISO(), slot: b.dataset.t, given_by: S.uid })); }
+        catch (err) { if (err?.code === '23505' || /duplicate|unique/i.test(err?.message || '')) throw new Error('Someone already gave that dose. Check Home before giving another.'); throw err; }
+      }, 'Dose marked given');
+    case 'undodose':
+      busy(b, true);
+      return act(async () => {
+        const r = await q(sb.from('doses').delete().eq('id', b.dataset.id).select());
+        if (!r.length) throw new Error('It has been more than 10 minutes, so this dose stays in the record');
+      }, 'Dose unmarked');
+    case 'askstopmed': {
+      const med = S.d.meds.find(x => x.id === b.dataset.id);
+      return sheet(`<h2 id="sheet-title">Stop ${esc(med.name)}?</h2><p style="margin:0" class="m">It comes off today's list for everyone. Doses already given stay in the record.</p><div class="pair"><button class="ghost" data-a="meds">Cancel</button><button class="btn amb" data-a="stopmed" data-id="${med.id}">Stop</button></div>`);
+    }
+    case 'stopmed':
+      closeSheet();
+      return act(() => q(sb.from('meds').update({ active: false }).eq('id', b.dataset.id)), 'Medication stopped');
+    case 'split': {
+      const on = b.checked;
+      try { await q(sb.rpc('set_shares_costs', { p_circle: S.circleId, p_user: b.dataset.id, p_shares: on })); }
+      catch (err) { b.checked = !on; return fail(err); }
+      await act(async () => {}, on ? `${plain(b.dataset.id)} now shares costs` : `${plain(b.dataset.id)} is out of the cost split`);
+      return;
+    }
     case 'cost': return Sheets.cost();
     case 'update': return Sheets.update();
     case 'invite': return Sheets.invite();
@@ -516,6 +604,12 @@ document.addEventListener('submit', async e => {
       closeSheet(); await act(async () => {}, 'Update posted');
       if (others().length) offerShare('Update posted', `Update on ${careFor()}: ${body.slice(0, 200)}${body.length > 200 ? '…' : ''}\n${appUrl()}`);
       return;
+    }
+    if (f.id === 'f-med') {
+      const times = parseTimes($('#mt').value);
+      await q(sb.from('meds').insert({ circle_id: S.circleId, name: $('#mn').value.trim(), dose: $('#md').value.trim() || null, times, created_by: S.uid }));
+      await act(async () => {}, 'Medication added');
+      return Sheets.meds();
     }
     if (f.id === 'f-set') {
       const handles = {}; const v = $('#hv').value.trim(), p = $('#hp').value.trim(), c = $('#hc').value.trim();

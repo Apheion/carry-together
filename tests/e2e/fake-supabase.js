@@ -2,7 +2,7 @@
 // window.__FAKE = { me, db } is set by the test before the app loads. Tables are arrays of rows.
 const F = window.__FAKE || { me: null, db: {} };
 const db = F.db;
-for (const t of ['circles', 'members', 'invites', 'asks', 'costs', 'entries', 'updates', 'update_reads', 'payments', 'nudges']) db[t] ||= [];
+for (const t of ['circles', 'members', 'invites', 'asks', 'costs', 'entries', 'updates', 'update_reads', 'payments', 'nudges', 'meds', 'doses']) db[t] ||= [];
 let n = 1000; const uid = () => 'id' + (++n);
 const now = () => new Date().toISOString();
 window.__calls = [];
@@ -15,6 +15,7 @@ function builder(table) {
     select(cols) { if (op === 'select') op = 'select'; if (/circles\(care_for\)/.test(cols || '')) join = 'circles'; return b; },
     insert(p) { op = 'insert'; payload = p; return b; },
     update(p) { op = 'update'; payload = p; return b; },
+    delete() { op = 'delete'; return b; },
     upsert(p) { op = 'upsert'; payload = p; return b; },
     eq(k, v) { filters.push(r => r[k] === v); return b; },
     neq(k, v) { filters.push(r => r[k] !== v); return b; },
@@ -33,9 +34,19 @@ function builder(table) {
       if (table === 'invites') r.token = 'tok-' + r.id;
       if (table === 'payments' && r.status === 'confirmed') r.confirmed_at = now();
       if (table === 'nudges') r.sent_at = now();
+      if (table === 'meds') { r.active = true; r.stopped_at = null; }
+      if (table === 'doses') {
+        r.given_at = now();
+        if (T.some(x => x.med_id === r.med_id && x.due_date === r.due_date && x.slot === r.slot)) return { data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint "doses_med_id_due_date_slot_key"' } };
+      }
       T.push(r); return { data: single ? r : [r], error: null };
     }
     let out = T.filter(r => filters.every(f => f(r)));
+    if (op === 'delete') {   // mirrors doses_undo: only your own, within 10 minutes
+      const gone = out.filter(r => table !== 'doses' || (r.given_by === session.user.id && Date.now() - new Date(r.given_at) < 10 * 60e3));
+      gone.forEach(r => T.splice(T.indexOf(r), 1));
+      return { data: gone, error: null };
+    }
     if (op === 'update') {
       out.forEach(r => { Object.assign(r, payload); if (table === 'payments' && payload.status === 'confirmed') r.confirmed_at = now(); });
       return { data: out, error: null };
@@ -54,6 +65,11 @@ const rpcs = {
   create_circle({ p_care_for, p_name }) { const c = { id: uid(), care_for: p_care_for }; db.circles.push(c); db.members.push({ circle_id: c.id, user_id: session.user.id, display_name: p_name, role: 'caregiver', status: 'active', joined_at: now(), pay_handles: {} }); return c.id; },
   accept_invite({ p_token, p_name }) { const i = db.invites.find(x => x.token === p_token); if (!i) throw { message: 'That invite link is no longer valid' }; db.members.push({ circle_id: i.circle_id, user_id: session.user.id, display_name: p_name, role: 'sibling', status: 'pending', joined_at: now(), pay_handles: {} }); return i.circle_id; },
   decide_member({ p_circle, p_user, p_approve }) { const m = db.members.find(x => x.circle_id === p_circle && x.user_id === p_user); m.status = p_approve ? 'active' : 'removed'; },
+  set_shares_costs({ p_circle, p_user, p_shares }) {
+    const me = db.members.find(x => x.circle_id === p_circle && x.user_id === session.user.id);
+    if (me?.role !== 'caregiver') throw { message: 'Only the caregiver can change who shares costs' };
+    db.members.find(x => x.circle_id === p_circle && x.user_id === p_user).shares_costs = p_shares;
+  },
   remove_member({ p_circle, p_user }) { db.members.find(x => x.circle_id === p_circle && x.user_id === p_user).status = 'removed'; }
 };
 

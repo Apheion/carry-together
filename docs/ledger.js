@@ -1,14 +1,17 @@
 // Pure money and record math, shared by the app and the tests. Amounts are whole cents.
 
 // Who owes whom, from all shared costs and confirmed repayments.
-// members: [{user_id}], costs: [{paid_by, amount_cents}], payments: [{from_user,to_user,amount_cents,status}]
+// members: [{user_id, shares_costs}], costs: [{paid_by, amount_cents}], payments: [{from_user,to_user,amount_cents,status}]
+// Costs are split evenly among members who share costs. Someone outside the split (a babysitter, paid help)
+// owes no share, but is still paid back in full for anything they bought.
+export const sharers = members => members.filter(m => m.shares_costs !== false);
 export function balances(members, costs, payments) {
-  const ids = members.map(m => m.user_id);
-  const n = ids.length || 1;
+  const ids = members.map(m => m.user_id), split = sharers(members).map(m => m.user_id);
+  const n = split.length || 1;
   const total = costs.reduce((a, c) => a + c.amount_cents, 0);
   const net = Object.fromEntries(ids.map(id => [id, 0]));
   for (const c of costs) if (c.paid_by in net) net[c.paid_by] += c.amount_cents;
-  for (const id of ids) net[id] -= total / n;
+  for (const id of split) net[id] -= total / n;
   for (const p of payments) {
     if (p.status !== 'confirmed') continue;
     if (p.from_user in net) net[p.from_user] += p.amount_cents;

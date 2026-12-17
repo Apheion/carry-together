@@ -291,12 +291,90 @@ async def t_layout(pw, br):
     check('summary cards: stay stacked after leaving and returning to Record', await p.evaluate(cols) == 1, await p.evaluate(cols))
     await a.close()
 
+async def t_cost_split(pw, br):
+    """A babysitter (Jen) taken out of the cost split owes nothing but is paid back for what she buys."""
+    a = await App(pw, br, me='dana', db=family()).open()
+    p = a.page
+    await p.click('[data-a=settings]')
+    box = p.locator('#sheet input[data-a=split][data-id=jen]')
+    check('split: caregiver sees a Shares costs box for each person', await p.locator('#sheet input[data-a=split]').count() == 3)
+    await box.click()
+    check('split: unticking says Jen is out', 'out of the cost split' in await a.toast())
+    st = await a.db_state()
+    check('split: saved on Jen', next(m for m in st['members'] if m['user_id'] == 'jen')['shares_costs'] is False)
+    await p.keyboard.press('Escape'); await p.click('nav a[href="#money"]')
+    await p.wait_for_function("document.querySelector('#screen').innerText.includes('not in the split')", timeout=3000)
+    t = await a.text()
+    check('split: Money splits between 2 people and names who is out', 'between 2 people' in t and 'not in the split: Jen' in t, t[:300])
+    check('split: no errors', not a.errors, a.errors)
+    await a.close()
+    # Jen (out of the split) buys dog food: she is owed the full amount, and owes nothing
+    st['costs'].append(dict(id='k9', circle_id='c1', name='Dog food', amount_cents=6000, paid_by='jen', spent_on=st['costs'][0]['spent_on'], created_at=st['costs'][0]['created_at']))
+    st['payments'] = []
+    j = await App(pw, br, me='jen', db=st).open()
+    jt = await j.text()
+    check('split: helper out of the split owes nothing', 'You owe' not in jt, jt[:400])
+    await j.page.click('nav a[href="#money"]')
+    jt = await j.text()
+    check('split: helper is paid back for what she bought', 'owes you' in jt or 'Paying you back' in jt, jt[:500])
+    await j.page.click('[data-a=cost]')
+    check('split: cost sheet tells the helper she is paid back in full', 'pay you back in full' in await j.text('#sheet'))
+    await j.page.keyboard.press('Escape')
+    await j.page.evaluate("location.hash='#home'"); await j.page.click('[data-a=settings]')
+    check('split: only the caregiver can change the split', await j.page.locator('#sheet input[data-a=split]').count() == 0)
+    await j.close()
+
+async def t_doses(pw, br):
+    a = await App(pw, br, me='dana', db=family()).open()
+    p = a.page
+    check('doses: no meds card until one is added', 'Medications today' not in await a.text())
+    await p.click('[data-a=meds]')
+    await p.fill('#mn', 'Carprofen'); await p.fill('#md', '75 mg, with food'); await p.fill('#mt', 'noon, 8 pm')
+    await p.click('#f-med button:not([type=button])')
+    check('doses: medication added', 'Medication added' in await a.toast())
+    st = await a.db_state()
+    check('doses: times read as 12:00 and 20:00', st['meds'][0]['times'] == ['12:00', '20:00'], st['meds'][0]['times'])
+    await p.fill('#mn', 'Bad'); await p.fill('#mt', 'whenever'); await p.click('#f-med button:not([type=button])')
+    check('doses: unreadable time explained', "couldn't read" in await a.toast())
+    await p.keyboard.press('Escape')
+    t = await a.text()
+    check('doses: Home lists today\'s two doses', 'Medications today' in t and t.count('Carprofen') == 2, t[:500])
+    await p.click('[data-a=gave][data-t="12:00"]')
+    check('doses: Gave it', 'Dose marked given' in await a.toast())
+    check('doses: shows who gave it', 'Given by You at' in await a.text())
+    check('doses: giver can undo right away', await p.locator('[data-a=undodose]').count() == 1)
+    st = await a.db_state()
+    await a.close()
+    # Marcus's phone was open before Dana tapped: he tries to give the same dose
+    m = await App(pw, br, me='marcus', db=st).open()
+    mp = m.page
+    check('doses: everyone sees Dana gave it', 'Given by Dana at' in await m.text())
+    check('doses: no undo for someone else\'s dose', await mp.locator('[data-a=undodose]').count() == 0)
+    await mp.evaluate("document.querySelector('[data-a=gave]').dataset.t = '12:00'")
+    await mp.click('[data-a=gave]')
+    check('doses: a second "Gave it" for the same dose is refused', 'already gave that dose' in await m.toast())
+    st2 = await m.db_state()
+    check('doses: still only one dose given', len(st2['doses']) == 1, st2['doses'])
+    await mp.click('nav a[href="#record"]'); await mp.click('[data-rec=dana]')
+    check('doses: dose appears in the giver\'s record', 'Gave Carprofen' in await m.text())
+    await m.close()
+    # Undo, then stop the medication
+    a = await App(pw, br, me='dana', db=st2).open()
+    p = a.page
+    await p.click('[data-a=undodose]')
+    check('doses: undo removes the mark', 'Dose unmarked' in await a.toast() and 'Given by' not in await a.text())
+    await p.click('[data-a=meds]'); await p.click('[data-a=askstopmed]'); await p.click('[data-a=stopmed]')
+    check('doses: medication stopped', 'Medication stopped' in await a.toast())
+    check('doses: card gone after stopping', 'Medications today' not in await a.text())
+    check('doses: no errors', not a.errors, a.errors)
+    await a.close()
+
 async def main():
     async with async_playwright() as pw:
         br = await pw.chromium.launch(executable_path=CHROME)
         tests = [lambda: t_reviewer(pw, br), lambda: t_drafts(pw, br), lambda: t_sign_in(pw, br, False), lambda: t_sign_in(pw, br, True), lambda: t_join_by_paste(pw, br),
                  lambda: t_caregiver(pw, br), lambda: t_sibling_pays(pw, br, False), lambda: t_sibling_pays(pw, br, True),
-                 lambda: t_claim(pw, br), lambda: t_android_extras(pw, br), lambda: t_stuck(pw, br), lambda: t_dates(pw, br), lambda: t_layout(pw, br)]
+                 lambda: t_claim(pw, br), lambda: t_android_extras(pw, br), lambda: t_stuck(pw, br), lambda: t_dates(pw, br), lambda: t_layout(pw, br), lambda: t_cost_split(pw, br), lambda: t_doses(pw, br)]
         for t in tests:
             try: await t()
             except Exception as e: RESULTS.append((f'CRASH in test', False, traceback.format_exc(limit=3)))

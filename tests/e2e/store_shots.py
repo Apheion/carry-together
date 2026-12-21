@@ -10,7 +10,7 @@ SYM = (ROOT / 'docs' / 'icon.svg').read_text()
 
 SHOTS = [
     # (file, user, hash, action, headline, subline)
-    ('1-home', 'dana', '#home', None, "Everyone sees what Mom needs", "Asks, time, money and updates in one place for the whole family."),
+    ('1-home', 'dana', '#home', None, "Everyone sees what Mom needs", "Asks, doses, money and updates in one place for everyone helping."),
     ('2-asks', 'dana', '#asks', None, "Ask once. Someone claims it.", "One-time favors and weekly commitments, with who's on each."),
     ('3-money', 'dana', '#money', None, "Shared costs, split fairly", "See who owes what, without the awkward texts."),
     ('4-pay', 'marcus', '#money', 'pay', "Pay back in one tap", "Venmo, PayPal or Cash App. No money passes through the app."),
@@ -45,7 +45,15 @@ async def main():
     async with async_playwright() as pw:
         br = await pw.chromium.launch(executable_path=CHROME)
         for name, user, hash, action, h, s in SHOTS:
-            a = App(pw, br, me=user, db=family(), scale=2)
+            db = family()
+            now = db['costs'][0]['created_at']
+            today = __import__('datetime').date.today().isoformat()
+            db['meds'] = [dict(id='m1', circle_id='c1', name='Lisinopril', dose='10 mg', times=['08:00', '20:00'], active=True,
+                               created_by='dana', created_at=now, stopped_at=None)]
+            db['doses'] = [dict(id='d1', circle_id='c1', med_id='m1', due_date=today, slot='08:00', given_by='marcus',
+                                given_at=today + 'T08:05:00')]
+            a = App(pw, br, me=user, db=db, scale=2)
+            a.extra_js = "localStorage.setItem('ct-push','off');"   # store shots show the app, not the notification prompt
             await a.open(hash)
             p = a.page
             await p.set_viewport_size({'width': 402, 'height': 766})  # same shape as the frame's screen

@@ -27,8 +27,14 @@ Helpers pay you back in Venmo, PayPal or Cash App with the amount already filled
 ONE UPDATE FOR EVERYONE
 Write how things are going once. Everyone sees it, and you can see who has read it.
 
+A SHARED DOSE LOG
+Add a medication and its daily times. Everyone sees today's doses, taps "Gave it" when one is given, and can see who gave it, so nothing gets doubled or missed. Carry Together doesn't give medical advice or dosing guidance.
+
+NOTIFIED, NOT TEXTED
+Get a notification when someone posts an ask or an update, sends or confirms a payment, or asks to join. Turn it on or off for each phone in Settings.
+
 A RECORD THAT HOLDS UP
-Every hour, mile and cost is logged with its date and can't be edited or deleted afterward. Download anyone's record as a spreadsheet for a personal care agreement, Medicaid paperwork or a power-of-attorney accounting.
+Every hour, mile, cost and dose given is logged with its date and can't be edited or deleted afterward. Download anyone's record as a spreadsheet for a personal care agreement, Medicaid paperwork or a power-of-attorney accounting.
 
 PRIVATE TO YOUR CIRCLE
 Only approved members of your care circle see its information. New people who open your invite link wait until you approve them. No ads, no selling your data.

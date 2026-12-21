@@ -71,7 +71,28 @@ const rpcs = {
     if (me?.role !== 'caregiver') throw { message: 'Only the caregiver can change who shares costs' };
     db.members.find(x => x.circle_id === p_circle && x.user_id === p_user).shares_costs = p_shares;
   },
-  remove_member({ p_circle, p_user }) { db.members.find(x => x.circle_id === p_circle && x.user_id === p_user).status = 'removed'; }
+  remove_member({ p_circle, p_user }) { Object.assign(db.members.find(x => x.circle_id === p_circle && x.user_id === p_user), { status: 'removed', left_at: now() }); },
+  // mirrors migration 0007's delete_my_account()
+  delete_my_account() {
+    const me = session.user.id;
+    for (const m of db.members.filter(x => x.user_id === me)) {
+      if (m.status === 'pending' || (m.status === 'removed' && !m.left_at)) { db.members.splice(db.members.indexOf(m), 1); continue; }
+      if (m.status === 'active') {
+        const others = db.members.filter(x => x.circle_id === m.circle_id && x.status === 'active' && x.user_id !== me).sort((a, b) => String(a.joined_at) < String(b.joined_at) ? -1 : 1);
+        if (!others.length) {
+          db.circles.splice(db.circles.findIndex(c => c.id === m.circle_id), 1);
+          for (const t of Object.keys(db)) if (t !== 'circles') db[t] = db[t].filter(r => r.circle_id !== m.circle_id);
+          continue;
+        }
+        if (m.role === 'caregiver' && !others.some(x => x.role === 'caregiver')) others[0].role = 'caregiver';
+        db.asks.filter(a => a.circle_id === m.circle_id && a.taken_by === me && !a.done_at).forEach(a => { a.taken_by = null; });
+      }
+      Object.assign(m, { status: 'removed', left_at: m.left_at || now(), role: 'sibling', display_name: 'Former member', pay_handles: {} });
+    }
+    db.invites = db.invites.filter(i => i.created_by !== me);
+    db.push_subs = db.push_subs.filter(s => s.user_id !== me);
+    window.__deleted = me;
+  }
 };
 
 export function createClient() {

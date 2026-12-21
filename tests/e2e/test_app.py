@@ -197,11 +197,11 @@ async def t_android_extras(pw, br):
     # settings: privacy link and delete request go out through the system
     await p.click('nav a[href="#home"]'); await p.click('[data-a=settings]')
     await p.click('#sheet a[href$="privacy.html"]')
-    await p.click('#sheet [data-a=askdelete]'); await p.click('#sheet a[href^="mailto:"]')
+    await p.click('#sheet [data-a=askdelete]'); await p.click('#sheet a[href$="delete-account.html"]')
     await p.wait_for_function('window.__native.opened.length >= 2')
     op = await p.evaluate('window.__native.opened')
     check('android: privacy policy opens in browser', op[0] == 'https://apheion.github.io/carry-together/privacy.html', op)
-    check('android: delete request opens email', op[1].startswith('mailto:david@fieldvectorhq.com?subject=Delete') and 'dana%40example.com' in op[1], op[1][:120])
+    check('android: deletion details open in browser', op[1] == 'https://apheion.github.io/carry-together/delete-account.html', op[1][:120])
     check('android: status bar style set for the theme', (await p.evaluate('window.__native.bars'))[:1] == ['LIGHT'])
     check('android: no errors', not a.errors, a.errors)
     await a.close()
@@ -430,12 +430,91 @@ async def t_push(pw, br):
     check('push android: no errors', not d.errors, d.errors)
     await d.close()
 
+async def t_former(pw, br):
+    # Dana removes Jen. Jen's share of past costs stays in the split (it used to drop out).
+    a = await App(pw, br, me='dana', db=family()).open('#home')
+    p = a.page
+    await p.click('[data-a=settings]'); await p.click('#sheet [data-a=askremove][data-id=jen]')
+    check('former: remove warning says the share stays', 'share of costs so far stays' in await a.text('#sheet'))
+    await p.click('#sheet [data-a=remove]')
+    check('former: removed', 'Removed' in await a.toast())
+    async def shows(txt):
+        try: await p.wait_for_function("t => document.querySelector('#screen').innerText.includes(t)", arg=txt, timeout=4000); return True
+        except Exception: return False
+    await p.click('nav a[href="#money"]')
+    check('former: Marcus still owes his share', await shows('Marcus owes you $263.30'), (await a.text())[:600])
+    check('former: Jen (left) still owes hers', await shows('Jen (left the circle) owes you $190.60'), (await a.text())[:600])
+    check('former: no reminders to someone who left', await p.locator('[data-a=nudge][data-to=jen]').count() == 0)
+    check('former: split card explains', await shows('people who left keep their share'))
+    await p.click('nav a[href="#record"]')
+    check('former: Jen keeps a record tab', await shows('Jen (left)'), (await a.text())[:300])
+    check('former: no errors', not a.errors, a.errors)
+    await a.close()
+    # Jen bought something before leaving; Marcus pays her; the caregiver confirms for her
+    db = family()
+    jen = next(m for m in db['members'] if m['user_id'] == 'jen'); jen.update(status='removed', left_at='2099-01-01T00:00:00Z', pay_handles={'Venmo': '@jen-r'})
+    db['costs'].append(dict(id='k9', circle_id='c1', name='Vet visit', amount_cents=60000, paid_by='jen', spent_on=db['costs'][0]['spent_on'], created_at=db['costs'][0]['created_at']))
+    m = await App(pw, br, me='marcus', db=db).open('#money')
+    mt = await m.text()
+    check('former: Marcus is told he owes Jen', 'You owe Jen (left the circle) $209.40' in mt, mt[:600])
+    await m.page.click('[data-a=pay][data-to=jen]')
+    check('former: Jen\'s Venmo still offered', '@jen-r' in await m.text('#sheet'))
+    await m.page.click('#sheet button[data-a=sent]')
+    await m.page.wait_for_function("document.querySelector('#screen').innerText.includes('caregiver confirms')", timeout=3000)
+    check('former: payer told the caregiver confirms', True)
+    st = await m.db_state(); await m.close()
+    d = await App(pw, br, me='dana', db=st).open('#money')
+    await d.page.click('[data-a=confirmfor]')
+    check('former: caregiver confirmed for Jen', 'Confirmed' in await d.toast())
+    st = await d.db_state()
+    check('former: payment marked confirmed', any(x['to_user'] == 'jen' and x['status'] == 'confirmed' for x in st['payments']), st['payments'])
+    check('former: Marcus no longer owes Jen', 'owes Jen' not in await d.text())
+    check('former: no errors (2)', not d.errors, d.errors)
+    await d.close()
+
+async def t_delete_account(pw, br):
+    a = await App(pw, br, me='marcus', db=family()).open('#home')
+    p = a.page
+    await p.click('[data-a=settings]'); await p.click('#sheet [data-a=askdelete]')
+    sh = await a.text('#sheet')
+    check('delete: explains what stays and that it is permanent', "can't be undone" in sh and 'Former member' in sh, sh)
+    check('delete: no email hand-off any more', await p.locator('#sheet a[href^="mailto:"]').count() == 0)
+    await p.fill('#dc', 'nope'); await p.click('#f-delete button:not([type=button])')
+    check('delete: needs DELETE typed', 'Type DELETE' in await a.toast())
+    await p.fill('#dc', 'delete'); await p.click('#f-delete button:not([type=button])')
+    await p.wait_for_selector('#em')
+    check('delete: back at sign-in with a confirmation', 'Your account was deleted' in await a.text())
+    st = await a.db_state()
+    mm = next(x for x in st['members'] if x['user_id'] == 'marcus')
+    check('delete: becomes Former member with handles erased', mm['display_name'] == 'Former member' and mm['status'] == 'removed' and mm['left_at'] and mm['pay_handles'] == {}, mm)
+    check('delete: claimed asks reopened', all(x['taken_by'] != 'marcus' for x in st['asks']))
+    check('delete: no errors', not [e for e in a.errors if 'Type DELETE' not in e], a.errors)
+    await a.close()
+    d = await App(pw, br, me='dana', db=st).open('#money')
+    check('delete: Dana still sees what the former member owes', 'Former member owes you $263.30' in await d.text(), (await d.text())[:500])
+    await d.close()
+    # The only caregiver: someone takes over
+    c = await App(pw, br, me='dana', db=family()).open('#home')
+    await c.page.click('[data-a=settings]'); await c.page.click('#sheet [data-a=askdelete]')
+    check('delete: caregiver told who takes over', 'Marcus becomes caregiver' in await c.text('#sheet'))
+    await c.close()
+    # Alone in a circle: the circle goes too
+    solo = family(); solo['members'] = [x for x in solo['members'] if x['user_id'] == 'dana']
+    s1 = await App(pw, br, me='dana', db=solo).open('#home')
+    await s1.page.click('[data-a=settings]'); await s1.page.click('#sheet [data-a=askdelete]')
+    check('delete: solo circle will be deleted', 'circle and its record are deleted' in await s1.text('#sheet'))
+    await s1.page.fill('#dc', 'DELETE'); await s1.page.click('#f-delete button:not([type=button])')
+    await s1.page.wait_for_selector('#em')
+    st = await s1.db_state()
+    check('delete: solo circle and its record removed', st['circles'] == [] and st['costs'] == [], (st['circles'], len(st['costs'])))
+    await s1.close()
+
 async def main():
     async with async_playwright() as pw:
         br = await pw.chromium.launch(executable_path=CHROME)
         tests = [lambda: t_reviewer(pw, br), lambda: t_drafts(pw, br), lambda: t_sign_in(pw, br, False), lambda: t_sign_in(pw, br, True), lambda: t_join_by_paste(pw, br),
                  lambda: t_caregiver(pw, br), lambda: t_sibling_pays(pw, br, False), lambda: t_sibling_pays(pw, br, True),
-                 lambda: t_claim(pw, br), lambda: t_android_extras(pw, br), lambda: t_stuck(pw, br), lambda: t_dates(pw, br), lambda: t_layout(pw, br), lambda: t_cost_split(pw, br), lambda: t_doses(pw, br), lambda: t_push(pw, br)]
+                 lambda: t_claim(pw, br), lambda: t_android_extras(pw, br), lambda: t_stuck(pw, br), lambda: t_dates(pw, br), lambda: t_layout(pw, br), lambda: t_cost_split(pw, br), lambda: t_doses(pw, br), lambda: t_push(pw, br), lambda: t_former(pw, br), lambda: t_delete_account(pw, br)]
         for t in tests:
             try: await t()
             except Exception as e: RESULTS.append((f'CRASH in test', False, traceback.format_exc(limit=3)))

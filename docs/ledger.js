@@ -1,17 +1,25 @@
 // Pure money and record math, shared by the app and the tests. Amounts are whole cents.
 
 // Who owes whom, from all shared costs and confirmed repayments.
-// members: [{user_id, shares_costs}], costs: [{paid_by, amount_cents}], payments: [{from_user,to_user,amount_cents,status}]
+// members: [{user_id, shares_costs, left_at?}], costs: [{paid_by, amount_cents, spent_on}], payments: [{from_user,to_user,amount_cents,status}]
 // Costs are split evenly among members who share costs. Someone outside the split (a babysitter, paid help)
 // owes no share, but is still paid back in full for anything they bought.
-export const sharers = members => members.filter(m => m.shares_costs !== false);
+// Former members (left_at set: removed, left, or deleted their account) stay in the ledger: they're paid back
+// for what they bought and keep their share of costs spent on or before the day they left, never after.
+export const sharers = members => members.filter(m => m.shares_costs !== false && !m.left_at);
+const sharesCost = (m, c) => m.shares_costs !== false && (!m.left_at || !c.spent_on || c.spent_on <= m.left_at.slice(0, 10));
 export function balances(members, costs, payments) {
-  const ids = members.map(m => m.user_id), split = sharers(members).map(m => m.user_id);
-  const n = split.length || 1;
+  const ids = members.map(m => m.user_id);
   const total = costs.reduce((a, c) => a + c.amount_cents, 0);
   const net = Object.fromEntries(ids.map(id => [id, 0]));
-  for (const c of costs) if (c.paid_by in net) net[c.paid_by] += c.amount_cents;
-  for (const id of split) net[id] -= total / n;
+  let share = 0;   // what each current member in the split carries
+  for (const c of costs) {
+    if (c.paid_by in net) net[c.paid_by] += c.amount_cents;
+    const split = members.filter(m => sharesCost(m, c));
+    if (!split.length) continue;
+    for (const m of split) net[m.user_id] -= c.amount_cents / split.length;
+    if (split.some(m => !m.left_at)) share += c.amount_cents / split.length;
+  }
   for (const p of payments) {
     if (p.status !== 'confirmed') continue;
     if (p.from_user in net) net[p.from_user] += p.amount_cents;
@@ -29,7 +37,7 @@ export function balances(members, costs, payments) {
       d.v -= x; c.v -= x;
     }
   }
-  return { total, share: total / n, owes };
+  return { total, share, owes };
 }
 
 // Hours per member for entries in a given year-month ("2026-12")

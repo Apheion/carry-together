@@ -176,7 +176,7 @@ async function loadCircles() {
 async function loadData() {
   const c = S.circleId;
   const [members, asks, costs, entries, updates, payments, nudges, meds, doses] = await Promise.all([
-    q(sb.from('members').select('*').eq('circle_id', c).neq('status', 'removed').order('joined_at')),
+    q(sb.from('members').select('*').eq('circle_id', c).order('joined_at')),
     q(sb.from('asks').select('*').eq('circle_id', c).order('created_at', { ascending: false })),
     q(sb.from('costs').select('*').eq('circle_id', c).order('spent_on', { ascending: false })),
     q(sb.from('entries').select('*').eq('circle_id', c).order('entry_date', { ascending: false }).order('created_at', { ascending: false })),
@@ -189,8 +189,8 @@ async function loadData() {
   const ids = updates.map(u => u.id);
   const reads = ids.length ? await q(sb.from('update_reads').select('*').in('update_id', ids)) : [];
   const all = await q(sb.from('members').select('user_id, display_name, status').eq('circle_id', c));
-  S.d = { members: members.filter(m => m.status === 'active'), pending: members.filter(m => m.status === 'pending'), all, asks, costs, entries, updates, payments, nudges, reads, meds, doses };
-  if (!S.recSel || !members.some(m => m.user_id === S.recSel)) S.recSel = S.uid;
+  S.d = { members: members.filter(m => m.status === 'active'), pending: members.filter(m => m.status === 'pending'), former: members.filter(m => m.status === 'removed' && m.left_at), all, asks, costs, entries, updates, payments, nudges, reads, meds, doses };
+  if (!S.recSel || !S.d.members.concat(S.d.former).some(m => m.user_id === S.recSel)) S.recSel = S.uid;
 }
 
 const me = () => S.d.members.find(m => m.user_id === S.uid);
@@ -199,6 +199,10 @@ const nm = id => id === S.uid ? 'You' : plain(id);
 const plain = id => S.d.all.find(m => m.user_id === id)?.display_name || 'Someone';
 const careFor = () => S.circles.find(c => c.circle_id === S.circleId)?.circles?.care_for || 'Mom';
 const others = () => S.d.members.filter(m => m.user_id !== S.uid);
+// Everyone in the money math: current members plus people who've left (see ledger.js)
+const ledgerMembers = () => S.d.members.concat(S.d.former);
+const isFormer = id => S.d.former.some(m => m.user_id === id);
+const who = id => plain(id) + (isFormer(id) && plain(id) !== 'Former member' ? ' (left the circle)' : '');
 const inSplit = id => S.d.members.find(m => m.user_id === id)?.shares_costs !== false;
 const canStop = med => med.created_by === S.uid || isCaregiver();
 const medLabel = med => med.name + (med.dose ? ' · ' + med.dose : '');
@@ -234,6 +238,7 @@ function viewSignIn(sent) {
   const invited = !!store.get('ct-invite');
   bare(`<div class="center">
     <div class="brand">Carry Together</div>
+    ${S.deleted ? `<div class="card done"><div class="t">Your account was deleted</div><div class="m">Thanks for using Carry Together. You can start fresh with the same email any time.</div></div>` : ''}
     <p style="margin:0">${invited ? 'You were invited to help care for someone. Sign in to join.' : 'Share the care of someone you love, a parent, friend or pet, with the people helping: asks for help, shared costs, updates, and a record of who did what.'}</p>
     ${sent ? `<div class="card done"><div class="t">Check your email</div><div class="m">We sent a sign-in code to ${esc(sent)}. ${NATIVE ? 'Type it below.' : 'Type it below, or tap the link in the email on this phone.'} No password needed.</div></div>
     <form id="f-code" class="card" data-email="${esc(sent)}"><div class="field"><label for="oc">Sign-in code</label><input id="oc" inputmode="numeric" autocomplete="one-time-code" required minlength="6" maxlength="8" pattern="[0-9]{6,8}" placeholder="123456"></div><button class="btn wide">Sign in</button></form>
@@ -300,7 +305,7 @@ const hr = '<hr style="border:0;border-top:1px solid var(--line);margin:0">';
 const V = {
   home() {
     const d = S.d, open = d.asks.filter(a => !a.weekly && !a.taken_by && !a.done_at).slice(0, 3);
-    const hrs = hoursByMember(d.members, d.entries, thisMonth()), L = balances(d.members, d.costs, d.payments);
+    const hrs = hoursByMember(d.members, d.entries, thisMonth()), L = balances(ledgerMembers(), d.costs, d.payments);
     const mine = L.owes.filter(o => o.from === S.uid || o.to === S.uid), u = d.updates[0];
     const shades = ['var(--teal)', '#6FB3A9', '#A9CBC4', '#C9D9D5', '#DCE7E4'];
     const totalH = Object.values(hrs).reduce((a, b) => a + b, 0);
@@ -340,21 +345,23 @@ const V = {
     ${taken.length ? `<h2>Someone's on it</h2><div class="list">${taken.map(a => `<div class="row"><div class="grow"><div class="t">${esc(a.title)}</div><div class="m">${esc(a.when_text || 'Any time')} · ${esc(nm(a.taken_by))} ${a.taken_by === S.uid ? 'are' : 'is'} on it</div></div>${a.taken_by === S.uid ? `<button class="ghost" data-a="finish" data-id="${a.id}">Done</button>` : ''}</div>`).join('')}</div>` : ''}`;
   },
   money() {
-    const d = S.d, L = balances(d.members, d.costs, d.payments);
+    const d = S.d, L = balances(ledgerMembers(), d.costs, d.payments);
     const mine = L.owes.filter(o => o.from === S.uid), toMe = L.owes.filter(o => o.to === S.uid), rest = L.owes.filter(o => o.from !== S.uid && o.to !== S.uid);
     const pending = (f, t) => d.payments.find(p => p.status === 'sent' && p.from_user === f && p.to_user === t);
     const lastNudge = id => d.nudges.find(n => n.to_user === id && n.from_user === S.uid);
     const confirmed = d.payments.filter(p => p.status === 'confirmed');
     return `<div class="top"><div class="grow"><div class="eyebrow">Caring for ${esc(careFor())}</div><h1>Money</h1></div><button class="btn" data-a="cost">+ Add cost</button></div>
-    <section class="card"><div class="m">Shared costs so far · split evenly between ${sharers(d.members).length} ${sharers(d.members).length === 1 ? 'person' : 'people'}</div><div class="big">${usd(L.total)}</div><div class="m">${usd(L.share)} each${d.members.some(m => m.shares_costs === false) ? ` · not in the split: ${d.members.filter(m => m.shares_costs === false).map(m => esc(nm(m.user_id))).join(', ')}` : ''}</div></section>
+    <section class="card"><div class="m">Shared costs so far · split evenly between ${sharers(d.members).length} ${sharers(d.members).length === 1 ? 'person' : 'people'}</div><div class="big">${usd(L.total)}</div><div class="m">${usd(L.share)} each${d.members.some(m => m.shares_costs === false) ? ` · not in the split: ${d.members.filter(m => m.shares_costs === false).map(m => esc(nm(m.user_id))).join(', ')}` : ''}${d.former.length ? ' · people who left keep their share of costs from before they left' : ''}</div></section>
     ${mine.map(o => { const p = pending(o.from, o.to); return p ?
-      `<section class="card done"><div class="t">You sent ${usd(p.amount_cents)} to ${esc(plain(o.to))} by ${esc(p.via)}</div><div class="m">${esc(plain(o.to))} will confirm when it arrives. Only the person paid can mark it settled.</div></section>` :
-      `<section class="card warm"><div class="m" style="color:var(--amber);font-weight:600">Your share</div><div class="big">You owe ${esc(plain(o.to))} ${usd(o.cents)}</div><button class="btn amb wide" data-a="pay" data-to="${o.to}" data-c="${o.cents}">Pay ${esc(plain(o.to))}</button></section>`; }).join('')}
-    ${toMe.length ? `<h2>Paying you back</h2>${toMe.map(o => { const p = pending(o.from, o.to), n = lastNudge(o.from); return `<section class="card warm"><div class="grow"><div class="t">${p ? `${esc(plain(o.from))} says they sent ${usd(p.amount_cents)} by ${esc(p.via)}` : `${esc(plain(o.from))} owes you ${usd(o.cents)}`}</div><div class="m">${p ? 'Check that it arrived, then confirm' : n ? 'Reminded ' + short(n.sent_at) : 'No reminder sent yet'}</div></div>
-      <div class="pair">${p ? '' : `<button class="btn amb" data-a="nudge" data-to="${o.from}" data-c="${o.cents}">Send a reminder</button>`}<button class="ghost amb" data-a="paid" data-from="${o.from}" data-c="${p ? p.amount_cents : o.cents}" data-pid="${p ? p.id : ''}">They paid me</button></div></section>`; }).join('')}
+      `<section class="card done"><div class="t">You sent ${usd(p.amount_cents)} to ${esc(who(o.to))} by ${esc(p.via)}</div><div class="m">${isFormer(o.to) ? `They've left the circle, so the caregiver confirms it once it arrives.` : `${esc(plain(o.to))} will confirm when it arrives. Only the person paid can mark it settled.`}</div></section>` :
+      `<section class="card warm"><div class="m" style="color:var(--amber);font-weight:600">Your share</div><div class="big">You owe ${esc(who(o.to))} ${usd(o.cents)}</div>${isFormer(o.to) ? `<div class="m">For costs from before they left the circle.</div>` : ''}<button class="btn amb wide" data-a="pay" data-to="${o.to}" data-c="${o.cents}">Pay ${esc(plain(o.to))}</button></section>`; }).join('')}
+    ${toMe.length ? `<h2>Paying you back</h2>${toMe.map(o => { const p = pending(o.from, o.to), n = lastNudge(o.from); return `<section class="card warm"><div class="grow"><div class="t">${p ? `${esc(plain(o.from))} says they sent ${usd(p.amount_cents)} by ${esc(p.via)}` : `${esc(who(o.from))} owes you ${usd(o.cents)}`}</div><div class="m">${p ? 'Check that it arrived, then confirm' : isFormer(o.from) ? `They've left the circle. Settle up with them directly, then mark it here.` : n ? 'Reminded ' + short(n.sent_at) : 'No reminder sent yet'}</div></div>
+      <div class="pair">${p || isFormer(o.from) ? '' : `<button class="btn amb" data-a="nudge" data-to="${o.from}" data-c="${o.cents}">Send a reminder</button>`}<button class="ghost amb" data-a="paid" data-from="${o.from}" data-c="${p ? p.amount_cents : o.cents}" data-pid="${p ? p.id : ''}">They paid me</button></div></section>`; }).join('')}
       <div class="m">They pay in their own app. No money passes through Carry Together.</div>` : ''}
     ${!mine.length && !toMe.length ? `<section class="card done"><div class="t">Everyone's paid up</div></section>` : ''}
-    ${rest.map(o => `<div class="m">${esc(plain(o.from))} owes ${esc(plain(o.to))} ${usd(o.cents)}</div>`).join('')}
+    ${rest.map(o => { const p = pending(o.from, o.to); return isCaregiver() && p && isFormer(o.to) ?
+      `<section class="card warm"><div class="grow"><div class="t">${esc(plain(o.from))} says they sent ${esc(who(o.to))} ${usd(p.amount_cents)} by ${esc(p.via)}</div><div class="m">They can't confirm it now, so you can once you know it arrived.</div></div><button class="ghost amb" data-a="confirmfor" data-pid="${p.id}">Confirm for them</button></section>` :
+      `<div class="m">${esc(who(o.from))} owes ${esc(who(o.to))} ${usd(o.cents)}</div>`; }).join('')}
     <h2>Costs</h2>
     <div class="list">${d.costs.map(c => `<div class="row"><div class="grow"><div class="t">${esc(c.name)}</div><div class="m">Paid by ${esc(nm(c.paid_by))} · ${short(c.spent_on)}</div></div><b>${usd(c.amount_cents)}</b></div>`).join('') || '<div class="empty">Add the first shared cost: copays, groceries, mileage, a day program…</div>'}</div>
     ${confirmed.length ? `<h2>Paid back</h2><div class="list">${confirmed.map(p => `<div class="row"><div class="grow"><div class="t">${esc(plain(p.from_user))} paid ${esc(plain(p.to_user))}</div><div class="m">${esc(p.via)} · confirmed ${short(p.confirmed_at || p.created_at)}</div></div><b>${usd(p.amount_cents)}</b></div>`).join('')}</div>` : ''}`;
@@ -365,7 +372,7 @@ const V = {
     const hrs = ent.filter(e => e.entry_date.startsWith(ym)).reduce((a, e) => a + Number(e.hours || 0), 0);
     const items = recordItems(m);
     return `<div class="grow"><div class="eyebrow">Caring for ${esc(careFor())}</div><h1>Record</h1></div>
-    <div class="seg" role="group" aria-label="Whose record">${d.members.map(x => `<button data-rec="${x.user_id}" aria-pressed="${x.user_id === m}">${esc(x.display_name)}</button>`).join('')}</div>
+    <div class="seg" role="group" aria-label="Whose record">${d.members.concat(d.former).map(x => `<button data-rec="${x.user_id}" aria-pressed="${x.user_id === m}">${esc(x.display_name)}${isFormer(x.user_id) && x.display_name !== 'Former member' ? ' (left)' : ''}</button>`).join('')}</div>
     <div class="stats"><div><b>${+hrs.toFixed(1)}</b><span class="m">hours</span></div><div><b>${ent.filter(e => e.entry_date.startsWith(ym)).length}</b><span class="m">visits</span></div><div><b>${usd(Math.round(paidMonth / 100) * 100)}</b><span class="m">spent</span></div></div>
     <div class="m" style="margin-top:-6px">${monthName()} · entries can't be edited or deleted, so the record stays trustworthy</div>
     <h2>Log</h2>
@@ -468,13 +475,13 @@ const Sheets = {
     } catch (e) { fail(e); }
   },
   pay(to, cents) {
-    const h = S.d.members.find(m => m.user_id === to)?.pay_handles || {};
+    const h = ledgerMembers().find(m => m.user_id === to)?.pay_handles || {};
     const apps = ['Venmo', 'PayPal', 'Cash App'].filter(a => h[a]);
     const note = `${careFor()}'s care`;
     sheet(`${head(`Pay ${esc(plain(to))} ${usd(cents)}`)}
       ${apps.length ? `<p class="m" style="margin:0">Opens your payment app with ${usd(cents)} filled in. Come back here afterward.</p>
       ${apps.map(a => `<a class="ghost wide" style="min-height:52px;border-radius:14px;display:flex;justify-content:space-between;align-items:center;border-color:var(--line);color:var(--ink);text-decoration:none" href="${esc(payLink(a, h[a], cents, note))}" target="_blank" rel="noopener" data-a="sent" data-to="${to}" data-c="${cents}" data-via="${a}"><span>${a}</span><span class="m">${esc(h[a])}</span></a>`).join('')}` :
-      `<p class="m" style="margin:0">${esc(plain(to))} hasn't added a Venmo, PayPal or Cash App handle yet. They can add one in Settings.</p>`}
+      `<p class="m" style="margin:0">${isFormer(to) ? `${esc(plain(to))} left the circle and has no Venmo, PayPal or Cash App on file. Pay them another way.` : `${esc(plain(to))} hasn't added a Venmo, PayPal or Cash App handle yet. They can add one in Settings.`}</p>`}
       <button class="link" data-a="sent" data-to="${to}" data-c="${cents}" data-via="another way">I paid another way (Zelle, check, cash)</button>
       <button class="ghost" data-a="close">Not now</button>`);
   },
@@ -517,10 +524,17 @@ document.addEventListener('click', async e => {
     case 'reload': return location.reload();
     case 'again': return viewSignIn();
     case 'askdelete': {
-      const mail = `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent('Delete my Carry Together account')}&body=${encodeURIComponent(`Please delete my Carry Together account.\n\nSign-in email: ${S.session.user.email}\nName in the app: ${me()?.display_name || ''}\n\n(Optional) Also delete the time, costs and paybacks I added to my family's record: yes / no`)}`;
-      return sheet(`${head('Delete your account?')}<p style="margin:0">We delete your account, email, name and payment usernames within 30 days. Time and costs you added to the circle's record stay there as "Former member" unless you ask us to remove them too.</p>
-        <p class="m" style="margin:0">This sends us an email from your phone so we know the request is really from you. <a class="link" href="${PUBLIC_URL}delete-account.html" target="_blank" rel="noopener">Details</a></p>
-        <div class="pair"><button class="ghost" data-a="close">Cancel</button><a class="btn amb" style="display:flex;align-items:center;justify-content:center;text-decoration:none" href="${esc(mail)}">Email the request</a></div>`);
+      const soleCare = isCaregiver() && !others().some(m => m.role === 'caregiver');
+      const heir = others()[0];
+      return sheet(`${head('Delete your account?')}<p style="margin:0">This deletes your account, sign-in email, name and payment usernames now. It can't be undone.</p>
+        <ul class="m" style="margin:0;padding-left:20px;display:grid;gap:6px">
+          <li>Time, costs and paybacks you added stay in each circle's record as "Former member", and your share of costs stays in the split.</li>
+          ${!others().length ? `<li>Nobody else is in ${esc(careFor())}'s circle, so the circle and its record are deleted too.</li>` : soleCare ? `<li>${esc(heir.display_name)} becomes caregiver of ${esc(careFor())}'s circle.</li>` : ''}
+          ${S.circles.length > 1 ? `<li>This applies to all ${S.circles.length} of your circles.</li>` : ''}
+        </ul>
+        <p class="m" style="margin:0">Want what you logged removed too? Email ${SUPPORT_EMAIL} after deleting. <a class="link" href="${PUBLIC_URL}delete-account.html" target="_blank" rel="noopener">Details</a></p>
+        <form id="f-delete" style="display:grid;gap:12px"><div class="field"><label for="dc">Type DELETE to confirm</label><input id="dc" autocomplete="off" autocapitalize="characters" required></div>
+        <div class="pair"><button type="button" class="ghost" data-a="close">Cancel</button><button class="btn amb">Delete my account</button></div></form>`);
     }
     case 'pasteinvite': return sheet(`${head('Paste your invite link')}<form id="f-paste" class="card" style="padding:0;border:0"><div class="field"><label for="pl">The invite link you were sent</label><input id="pl" required autocomplete="off" placeholder="https://apheion.github.io/carry-together/?invite=…"></div><button class="btn wide">Continue</button></form>`);
     case 'signout': closeSheet(); store.set('ct-tab', null); await Push.disable(true); await sb.auth.signOut(); store.set('ct-circle', null); return;
@@ -573,9 +587,9 @@ document.addEventListener('click', async e => {
       busy(b, true);
       return act(() => q(sb.rpc('decide_member', { p_circle: S.circleId, p_user: b.dataset.id, p_approve: a === 'approve' })), a === 'approve' ? `${plain(b.dataset.id)} can now see the circle` : 'Declined');
     case 'askremove':
-      return sheet(`<h2 id="sheet-title">Remove ${esc(plain(b.dataset.id))}?</h2><p style="margin:0" class="m">They lose access right away. What they logged stays in the record, and any ask they'd claimed goes back to open.</p><div class="pair"><button class="ghost" data-a="close">Cancel</button><button class="btn amb" data-a="remove" data-id="${b.dataset.id}">Remove</button></div>`);
+      return sheet(`<h2 id="sheet-title">Remove ${esc(plain(b.dataset.id))}?</h2><p style="margin:0" class="m">They lose access right away. What they logged stays in the record, any ask they'd claimed goes back to open, and their share of costs so far stays in the split.</p><div class="pair"><button class="ghost" data-a="close">Cancel</button><button class="btn amb" data-a="remove" data-id="${b.dataset.id}">Remove</button></div>`);
     case 'askleave':
-      return sheet(`<h2 id="sheet-title">Leave this circle?</h2><p style="margin:0" class="m">You lose access right away. What you logged stays in the circle's record. To come back, ask the caregiver for help.</p><div class="pair"><button class="ghost" data-a="close">Cancel</button><button class="btn amb" data-a="remove" data-id="${S.uid}">Leave</button></div>`);
+      return sheet(`<h2 id="sheet-title">Leave this circle?</h2><p style="margin:0" class="m">You lose access right away. What you logged stays in the circle's record, and your share of costs so far stays in the split. To come back, ask the caregiver for help.</p><div class="pair"><button class="ghost" data-a="close">Cancel</button><button class="btn amb" data-a="remove" data-id="${S.uid}">Leave</button></div>`);
     case 'remove': {
       const leaving = b.dataset.id === S.uid;
       closeSheet();
@@ -602,6 +616,9 @@ document.addEventListener('click', async e => {
         if (b.dataset.pid) await q(sb.from('payments').update({ status: 'confirmed' }).eq('id', b.dataset.pid));
         else await q(sb.from('payments').insert({ circle_id: S.circleId, from_user: b.dataset.from, to_user: S.uid, amount_cents: +b.dataset.c, via: 'marked paid by ' + plain(S.uid), status: 'confirmed' }));
       }, 'Marked paid and added to the record');
+    case 'confirmfor':
+      busy(b, true);
+      return act(() => q(sb.from('payments').update({ status: 'confirmed' }).eq('id', b.dataset.pid)), 'Confirmed and added to the record');
     case 'nudge': {
       const to = b.dataset.to;
       try { await q(sb.from('nudges').insert({ circle_id: S.circleId, from_user: S.uid, to_user: to })); } catch (err) { return fail(err); }
@@ -643,6 +660,16 @@ document.addEventListener('submit', async e => {
       const { error } = await sb.auth.verifyOtp({ email: f.dataset.email, token: $('#oc').value.trim(), type: 'email' });
       if (error) throw new Error(/expired|invalid/i.test(error.message) ? 'That code is wrong or expired. Check the newest email, or send a new one.' : error.message);
       return; // onAuthStateChange takes it from here
+    }
+    if (f.id === 'f-delete') {
+      if ($('#dc').value.trim().toUpperCase() !== 'DELETE') throw new Error('Type DELETE to confirm');
+      await q(sb.rpc('delete_my_account'));
+      closeSheet();
+      try { await Push.disable(true); } catch {}   // the server already removed this device
+      for (const k of ['ct-circle', 'ct-tab', 'ct-push', 'ct-invite']) store.set(k, null);
+      S.deleted = true;
+      try { await sb.auth.signOut(); } catch { S.uid = null; S.d = null; boot(); }
+      return;
     }
     if (f.id === 'f-paste') {
       const t = inviteToken($('#pl').value);

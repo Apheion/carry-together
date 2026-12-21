@@ -46,7 +46,7 @@
 </ul>
 
 <h2>Security</h2>
-<p>Information is encrypted in transit (HTTPS) and stored with Supabase. Database rules let each person read only their own circle's information, and the time and cost record can't be edited or deleted after it's saved. Carry Together is in beta: your information is not yet end-to-end encrypted, so FieldVector's administrators could technically access stored data. We only do so to run or fix the service, or if you ask us to.</p>
+<p>Information is encrypted in transit (TLS/HTTPS) and encrypted at rest (AES-256) by our database provider, Supabase, including backups. Database rules let each person read only their own circle's information, and those rules are tested before each release. The time and cost record can't be edited or deleted after it's saved. Carry Together does not use end-to-end encryption, so a small number of FieldVector administrators can technically access stored data. We access it only to run, secure or fix the service, when you ask us to, or when the law requires it. If a breach ever affects your information, we will tell you and the authorities as the law requires.</p>
 
 <h2>How long we keep it</h2>
 <p>We keep your information while your account is active. When you delete your account in the app (below), your email, name and payment usernames are deleted right away; requests by email are finished within 30 days. Entries you added to a family's shared record (time, costs, paybacks) stay in that family's record so its totals and history remain accurate, but they are relabeled "Former member" and no longer tied to you. If you want those entries removed too, email us. Backups roll off within 30 days after that.</p>

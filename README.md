@@ -21,7 +21,7 @@ node tests/ledger.test.mjs
 
 ## Not in the beta yet
 
-Text and push notifications (the app opens the phone's share sheet instead), receipt photos, PDF report, end-to-end encryption.
+Receipt photos, PDF report, iPhone push notifications. End-to-end encryption is not planned for launch (decided Dec 21, 2026): data is encrypted in transit and at rest, and access is limited by tested database rules.
 
 ## Android app (Google Play testing)
 

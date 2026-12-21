@@ -6,8 +6,9 @@
 #   key ID and issuer ID below are identifiers, not secrets.
 # Xcode's automatic signing creates the distribution certificate and profile in the Apple account as needed.
 #
-# Push notifications on iPhone come later (they need an APNs key in Firebase), so this build leaves the
-# push plugin out; the app then never offers notifications on iPhone.
+# Push notifications go straight to Apple (APNs) from the notify edge function, using an APNs key kept in
+# Supabase secrets (APNS_KEY_P8, APNS_KEY_ID). This build adds the push entitlement and the AppDelegate hooks
+# that hand Apple's device token to the Capacitor push plugin.
 name: iOS build
 
 on:
@@ -46,17 +47,18 @@ jobs:
           sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
           xcodebuild -version
 
-      - name: Install Capacitor (iOS, without push for now)
+      - name: Install Capacitor (iOS)
         run: |
           npm install --no-audit --no-fund
           npm install --no-audit --no-fund @capacitor/ios@^8.0.0
-          npm uninstall --no-audit --no-fund @capacitor/push-notifications @capacitor/android
+          npm uninstall --no-audit --no-fund @capacitor/android
 
       - name: Generate the iOS project
         run: |
           npx cap add ios
           npx capacitor-assets generate --ios
           npx cap sync ios
+          python3 scripts/patch_ios.py
           PL=ios/App/App/Info.plist
           # No custom encryption: skips the export-compliance question on every TestFlight build
           /usr/libexec/PlistBuddy -c "Add :ITSAppUsesNonExemptEncryption bool false" "$PL"
@@ -109,7 +111,7 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
-            -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO \
+            -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO CODE_SIGN_ENTITLEMENTS=App/App.entitlements \
             MARKETING_VERSION="$VERSION_NAME" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" build | tail -20
 
       - name: Archive (signed)
@@ -121,6 +123,7 @@ jobs:
             -allowProvisioningUpdates \
             -authenticationKeyPath "$KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
             DEVELOPMENT_TEAM="$TEAM_ID" CODE_SIGN_STYLE=Automatic PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" \
+            CODE_SIGN_ENTITLEMENTS=App/App.entitlements \
             MARKETING_VERSION="$VERSION_NAME" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
             archive | tail -40
 

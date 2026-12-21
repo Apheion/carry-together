@@ -101,7 +101,7 @@ async function shareText(text) {
 // Each device's address goes in push_subs; the server's notify function sends asks, updates,
 // payments, reminders and join requests. "ct-push" remembers this device's choice: on, off, or not asked.
 const Push = {
-  // In the Android app, only if this build includes the plugin (builds without Firebase config leave it out)
+  // In the phone apps, only if this build includes the push plugin
   supported: () => NATIVE ? !!(CAP.isPluginAvailable?.('PushNotifications') ?? (CAP.PluginHeaders || []).some(h => h.name === 'PushNotifications')) : ('serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window),
   choice: () => store.get('ct-push'),
   blocked: () => !NATIVE && typeof Notification !== 'undefined' && Notification.permission === 'denied',
@@ -150,7 +150,8 @@ const Push = {
   }
 };
 if (NATIVE && Push.supported()) {
-  NPush.addListener('registration', ({ value }) => { if (S.uid && value) Push.save('fcm', value).catch(e => console.warn('push save', e)); });
+  // Android hands back a Firebase token; iPhone hands back an Apple (APNs) device token, sent straight to Apple
+  NPush.addListener('registration', ({ value }) => { if (S.uid && value) Push.save(CAP.getPlatform?.() === 'ios' ? 'apns' : 'fcm', value).catch(e => console.warn('push save', e)); });
   NPush.addListener('registrationError', e => console.warn('push registration', e));
   NPush.addListener('pushNotificationReceived', async n => { if (S.d) { try { await loadData(); render(); } catch {} } toast(n.title || 'New in Carry Together'); });
   NPush.addListener('pushNotificationActionPerformed', ({ notification }) => { const t = notification?.data?.tab; if (t) location.hash = '#' + t; });

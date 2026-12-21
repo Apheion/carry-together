@@ -418,6 +418,15 @@ async def t_push(pw, br):
     check('push android: no prompt when the build has no notifications', 'Get notified instead of texted' not in await e.text())
     check('push android (no plugin): no errors', not e.errors, e.errors)
     await e.close()
+    # iPhone: the same plugin hands back an Apple device token, saved as kind apns
+    i = App(pw, br, me='dana', db=family(), native=True); i.extra_js = "window.__platform = 'ios';"
+    await i.open(); ip = i.page
+    await ip.click('[data-a=pushon]')
+    await ip.wait_for_function("window.__FAKE.db.push_subs.length === 1")
+    st = await i.db_state()
+    check('push iphone: Apple token saved as apns', st['push_subs'][0]['kind'] == 'apns', st['push_subs'])
+    check('push iphone: no errors', not i.errors, i.errors)
+    await i.close()
     # Android: permission, register, token saved; a tapped notification opens its tab; sign-out removes the address
     d = await App(pw, br, me='dana', db=family(), native=True).open(); dp = d.page
     await dp.click('[data-a=pushon]')

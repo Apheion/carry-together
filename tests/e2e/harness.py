@@ -12,7 +12,7 @@ FONT_CSS = "@font-face{font-family:Manrope;src:local('Inter Display Bold'),local
 
 NATIVE_JS = """window.__native = {opened: [], shared: [], files: {}, back: null, exited: false, bars: [], ls: {}, pushPerm: 'prompt', pushAnswer: 'granted'};
 // Mirrors Capacitor's injected native bridge: isNativePlatform, nativePromise, addListener. No registerPlugin.
-window.Capacitor = {isNativePlatform: () => true, getPlatform: () => 'android', isPluginAvailable: n => n !== 'PushNotifications' || !window.__noPushPlugin,
+window.Capacitor = {isNativePlatform: () => true, getPlatform: () => window.__platform || 'android', isPluginAvailable: n => n !== 'PushNotifications' || !window.__noPushPlugin,
   nativePromise: async (plugin, method, o) => {
     const k = plugin + '.' + method;
     if (k === 'Share.share') { __native.shared.push(o); return {}; }

@@ -5,7 +5,9 @@
 // Secrets (Supabase > Edge Functions > Secrets):
 //   FCM_SERVICE_ACCOUNT  the Firebase service-account JSON (Android app notifications)
 //   VAPID_PRIVATE_KEY    Web Push private key (browser notifications); the public key is in docs/config.js
-// Either may be missing: that kind of device is simply skipped.
+//   APNS_KEY_P8          Apple Push Notifications key (.p8 file contents), for the iPhone app
+//   APNS_KEY_ID          that key's 10-character Key ID
+// Any may be missing: that kind of device is simply skipped.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import webpush from 'npm:web-push@3.6.7';
 import { Buffer } from 'node:buffer';
@@ -107,6 +109,37 @@ async function sendFcm(sa: any, token: string, m: Msg): Promise<'ok' | 'gone' | 
   return r.status === 404 || /UNREGISTERED|not a valid FCM registration token/i.test(t) ? 'gone' : (console.error('fcm', r.status, t), 'error');
 }
 
+// ---- Apple Push Notification service (iPhone app), sent straight to Apple ----
+// TestFlight and App Store builds register with Apple's production service.
+const APNS_TEAM_ID = '6AXXCV3SAN', APNS_TOPIC = 'com.fieldvectorhq.carrytogether', APNS_HOST = 'https://api.push.apple.com';
+let apnsJwt: { token: string; at: number } | null = null;
+function apnsKey(): { pem: string; id: string } | null {
+  const raw = (Deno.env.get('APNS_KEY_P8') || '').trim(), id = (Deno.env.get('APNS_KEY_ID') || '').trim();
+  if (!raw || !/^[A-Z0-9]{10}$/.test(id)) return null;
+  return { pem: raw, id };
+}
+async function apnsToken(k: { pem: string; id: string }) {
+  if (apnsJwt && Date.now() - apnsJwt.at < 45 * 60e3) return apnsJwt.token;   // Apple wants a token reused for 20-60 minutes
+  // Use the first key block if the file was pasted more than once; without header lines, the whole text
+  const block = k.pem.match(/-----BEGIN PRIVATE KEY-----([\s\S]*?)-----END PRIVATE KEY-----/);
+  const body = (block ? block[1] : k.pem).replace(/-----[^-]+-----|\s/g, '');
+  const key = await crypto.subtle.importKey('pkcs8', Uint8Array.from(atob(body), (c) => c.charCodeAt(0)), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+  const head = b64url(JSON.stringify({ alg: 'ES256', kid: k.id })), claim = b64url(JSON.stringify({ iss: APNS_TEAM_ID, iat: Math.floor(Date.now() / 1000) }));
+  const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, new TextEncoder().encode(`${head}.${claim}`));
+  apnsJwt = { token: `${head}.${claim}.${b64url(sig)}`, at: Date.now() };
+  return apnsJwt.token;
+}
+async function sendApns(k: { pem: string; id: string }, token: string, m: Msg): Promise<'ok' | 'gone' | 'error'> {
+  const r = await fetch(`${APNS_HOST}/3/device/${token}`, {
+    method: 'POST',
+    headers: { authorization: `bearer ${await apnsToken(k)}`, 'apns-topic': APNS_TOPIC, 'apns-push-type': 'alert', 'apns-priority': '10', 'content-type': 'application/json' },
+    body: JSON.stringify({ aps: { alert: { title: m.title, body: m.body }, sound: 'default', 'thread-id': m.tab }, tab: m.tab }),
+  });
+  if (r.ok) return 'ok';
+  const t = await r.text();
+  return r.status === 410 || /BadDeviceToken|Unregistered|DeviceTokenNotForTopic/.test(t) ? 'gone' : (console.error('apns', r.status, t), 'error');
+}
+
 // ---- Web Push (browser / home-screen web app) ----
 async function sendWeb(sub: string, m: Msg): Promise<'ok' | 'gone' | 'error'> {
   try {
@@ -137,6 +170,9 @@ async function selfCheck() {
   catch (e) { out.fcmAuth = 'failed: ' + String(e).slice(0, 120); }
   out.vapidSecretLength = (Deno.env.get('VAPID_PRIVATE_KEY') || '').length;
   out.vapidMatchesApp = !!vapidKey();
+  const ak = apnsKey();
+  if (!ak) out.apns = 'not set (APNS_KEY_P8 and APNS_KEY_ID)';
+  else { try { await apnsToken(ak); out.apns = 'key ok'; } catch (e) { out.apns = 'key failed: ' + String(e).slice(0, 120); } }
   return out;
 }
 
@@ -160,10 +196,15 @@ Deno.serve(async (req) => {
     if (key) { webpush.setVapidDetails('mailto:david@fieldvectorhq.com', VAPID_PUBLIC_KEY, key); vapid = true; }
     else console.error('VAPID_PRIVATE_KEY missing or does not match the app public key');
   } catch (e) { console.error('VAPID_PRIVATE_KEY rejected', String(e)); }
+  const ak = apnsKey();
   let sent = 0; const gone: string[] = [], results: string[] = [];
   await Promise.all((subs || []).map(async (s) => {
     let r: 'ok' | 'gone' | 'error' = 'error';
-    try { r = s.kind === 'fcm' ? (sa ? await sendFcm(sa, s.token, msg) : 'error') : (vapid ? await sendWeb(s.token, msg) : 'error'); }
+    try {
+      r = s.kind === 'fcm' ? (sa ? await sendFcm(sa, s.token, msg) : 'error')
+        : s.kind === 'apns' ? (ak ? await sendApns(ak, s.token, msg) : 'error')
+        : (vapid ? await sendWeb(s.token, msg) : 'error');
+    }
     catch (e) { console.error('send', s.kind, String(e)); }
     if (r === 'ok') sent++; if (r === 'gone') gone.push(s.id);
     results.push(`${s.kind}:${r}`);

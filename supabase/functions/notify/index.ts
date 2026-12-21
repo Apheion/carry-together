@@ -118,11 +118,22 @@ function apnsKey(): { pem: string; id: string } | null {
   if (!raw || !/^[A-Z0-9]{10}$/.test(id)) return null;
   return { pem: raw, id };
 }
+// The .p8 file's base64 body. Tolerates what pasting can add: line breaks stored as the text \n, quotes,
+// a byte-order mark or other stray characters; uses the first key block if the file was pasted twice.
+function apnsBody(pem: string) {
+  const text = pem.replace(/\\r\\n|\\n|\\r/g, '\n');
+  const block = text.match(/-----BEGIN PRIVATE KEY-----([\s\S]*?)-----END PRIVATE KEY-----/);
+  return (block ? block[1] : text.replace(/-----[^-]+-----/g, '')).replace(/[^A-Za-z0-9+/=]/g, '');
+}
+function apnsDiagnose(pem: string) {   // shape only, never the key itself
+  const block = /-----BEGIN PRIVATE KEY-----/.test(pem) && /-----END PRIVATE KEY-----/.test(pem);
+  const odd = [...new Set([...pem.replace(/-----[^-]+-----/g, '')].filter((c) => !/[A-Za-z0-9+/=\s]/.test(c)).map((c) => 'U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')))].slice(0, 8);
+  const body = apnsBody(pem);
+  return { length: pem.length, headerFound: block, bodyLength: body.length, bodyLengthOk: body.length % 4 === 0, oddCharacters: odd, literalBackslashN: /\\n/.test(pem) };
+}
 async function apnsToken(k: { pem: string; id: string }) {
   if (apnsJwt && Date.now() - apnsJwt.at < 45 * 60e3) return apnsJwt.token;   // Apple wants a token reused for 20-60 minutes
-  // Use the first key block if the file was pasted more than once; without header lines, the whole text
-  const block = k.pem.match(/-----BEGIN PRIVATE KEY-----([\s\S]*?)-----END PRIVATE KEY-----/);
-  const body = (block ? block[1] : k.pem).replace(/-----[^-]+-----|\s/g, '');
+  const body = apnsBody(k.pem);
   const key = await crypto.subtle.importKey('pkcs8', Uint8Array.from(atob(body), (c) => c.charCodeAt(0)), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
   const head = b64url(JSON.stringify({ alg: 'ES256', kid: k.id })), claim = b64url(JSON.stringify({ iss: APNS_TEAM_ID, iat: Math.floor(Date.now() / 1000) }));
   const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, new TextEncoder().encode(`${head}.${claim}`));
@@ -172,7 +183,7 @@ async function selfCheck() {
   out.vapidMatchesApp = !!vapidKey();
   const ak = apnsKey();
   if (!ak) out.apns = 'not set (APNS_KEY_P8 and APNS_KEY_ID)';
-  else { try { await apnsToken(ak); out.apns = 'key ok'; } catch (e) { out.apns = 'key failed: ' + String(e).slice(0, 120); } }
+  else { try { await apnsToken(ak); out.apns = 'key ok'; } catch (e) { out.apns = 'key failed: ' + String(e).slice(0, 120); out.apnsShape = apnsDiagnose(ak.pem); } }
   return out;
 }
 

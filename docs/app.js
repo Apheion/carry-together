@@ -1,5 +1,5 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
-import { SUPABASE_URL, SUPABASE_KEY, VAPID_PUBLIC_KEY } from './config.js';
+import { SUPABASE_URL, SUPABASE_KEY, VAPID_PUBLIC_KEY, MEDS_FOR_EVERYONE } from './config.js';
 import { balances, sharers, hoursByMember, csv, payLink } from './ledger.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY, {
@@ -204,6 +204,8 @@ const ledgerMembers = () => S.d.members.concat(S.d.former);
 const isFormer = id => S.d.former.some(m => m.user_id === id);
 const who = id => plain(id) + (isFormer(id) && plain(id) !== 'Former member' ? ' (left the circle)' : '');
 const inSplit = id => S.d.members.find(m => m.user_id === id)?.shares_costs !== false;
+// Medications shows only where it's switched on for everyone or the circle already tracks one (config.js)
+const medsOn = () => MEDS_FOR_EVERYONE || S.d.meds.length > 0;
 const canStop = med => med.created_by === S.uid || isCaregiver();
 const medLabel = med => med.name + (med.dose ? ' · ' + med.dose : '');
 
@@ -327,7 +329,7 @@ const V = {
     <section class="card"><div class="head"><h2>Latest update</h2><span class="m">${u ? esc(nm(u.author)) + ' · ' + ago(u.created_at) : ''}</span></div>
       ${u ? `<p style="margin:0;white-space:pre-line">${esc(u.body)}</p><div class="m">${seen.length ? 'Seen by ' + seen.map(esc).join(', ') : 'Not seen yet'}</div>` : '<div class="empty">Write one update instead of five texts.</div>'}
       <button class="ghost wide" data-a="update">Post an update to everyone</button></section>
-    ${S.d.meds.some(x => x.active) ? '' : '<button class="link" data-a="meds" style="align-self:center">Track a medication</button>'}
+    ${!medsOn() || S.d.meds.some(x => x.active) ? '' : '<button class="link" data-a="meds" style="align-self:center">Track a medication</button>'}
     <div class="pair"><button class="link" data-a="invite">Invite someone</button><button class="link" data-a="settings">Settings</button></div>`;
   },
   asks() {
@@ -541,7 +543,7 @@ document.addEventListener('click', async e => {
     case 'noinvite': store.set('ct-invite', null); return boot();
     case 'switch': store.set('ct-circle', b.dataset.id); closeSheet(); S.circleId = b.dataset.id; return act(async () => {}, 'Switched circle');
     case 'log': return Sheets.log();
-    case 'meds': return Sheets.meds();
+    case 'meds': return medsOn() ? Sheets.meds() : undefined;
     case 'pushon': {
       busy(b, true);
       let ok = false;

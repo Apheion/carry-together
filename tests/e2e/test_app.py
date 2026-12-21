@@ -325,7 +325,14 @@ async def t_cost_split(pw, br):
     await j.close()
 
 async def t_doses(pw, br):
-    a = await App(pw, br, me='dana', db=family()).open()
+    # Off for launch: a circle that has never tracked a medication isn't offered it
+    z = await App(pw, br, me='dana', db=family()).open()
+    check('doses: off for launch, no Track a medication link', await z.page.locator('[data-a=meds]').count() == 0)
+    await z.close()
+    # A circle that already tracks one (here, a stopped one) keeps the feature
+    db = family()
+    db['meds'] = [dict(id='m0', circle_id='c1', name='Old prescription', dose=None, times=['09:00'], active=False, created_by='dana', created_at=db['costs'][0]['created_at'], stopped_at=db['costs'][0]['created_at'])]
+    a = await App(pw, br, me='dana', db=db).open()
     p = a.page
     check('doses: no meds card until one is added', 'Medications today' not in await a.text())
     await p.click('[data-a=meds]')
@@ -333,7 +340,7 @@ async def t_doses(pw, br):
     await p.click('#f-med button:not([type=button])')
     check('doses: medication added', 'Medication added' in await a.toast())
     st = await a.db_state()
-    check('doses: times read as 12:00 and 20:00', st['meds'][0]['times'] == ['12:00', '20:00'], st['meds'][0]['times'])
+    cm = next(x for x in st['meds'] if x['name'] == 'Carprofen'); check('doses: times read as 12:00 and 20:00', cm['times'] == ['12:00', '20:00'], cm['times'])
     await p.fill('#mn', 'Bad'); await p.fill('#mt', 'whenever'); await p.click('#f-med button:not([type=button])')
     check('doses: unreadable time explained', "couldn't read" in await a.toast())
     await p.keyboard.press('Escape')

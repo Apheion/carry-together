@@ -110,8 +110,9 @@ async function sendFcm(sa: any, token: string, m: Msg): Promise<'ok' | 'gone' | 
 }
 
 // ---- Apple Push Notification service (iPhone app), sent straight to Apple ----
-// TestFlight and App Store builds register with Apple's production service.
-const APNS_TEAM_ID = '6AXXCV3SAN', APNS_TOPIC = 'com.fieldvectorhq.carrytogether', APNS_HOST = 'https://api.push.apple.com';
+// TestFlight and App Store builds register with Apple's production service; Xcode and Simulator builds with its
+// sandbox. A token production doesn't recognize is tried on sandbox before the device is given up as gone.
+const APNS_TEAM_ID = '6AXXCV3SAN', APNS_TOPIC = 'com.fieldvectorhq.carrytogether', APNS_HOSTS = ['https://api.push.apple.com', 'https://api.sandbox.push.apple.com'];
 let apnsJwt: { token: string; at: number } | null = null;
 function apnsKey(): { pem: string; id: string } | null {
   const raw = (Deno.env.get('APNS_KEY_P8') || '').trim(), id = (Deno.env.get('APNS_KEY_ID') || '').trim();
@@ -141,14 +142,19 @@ async function apnsToken(k: { pem: string; id: string }) {
   return apnsJwt.token;
 }
 async function sendApns(k: { pem: string; id: string }, token: string, m: Msg): Promise<'ok' | 'gone' | 'error'> {
-  const r = await fetch(`${APNS_HOST}/3/device/${token}`, {
-    method: 'POST',
-    headers: { authorization: `bearer ${await apnsToken(k)}`, 'apns-topic': APNS_TOPIC, 'apns-push-type': 'alert', 'apns-priority': '10', 'content-type': 'application/json' },
-    body: JSON.stringify({ aps: { alert: { title: m.title, body: m.body }, sound: 'default', 'thread-id': m.tab }, tab: m.tab }),
-  });
-  if (r.ok) return 'ok';
-  const t = await r.text();
-  return r.status === 410 || /BadDeviceToken|Unregistered|DeviceTokenNotForTopic/.test(t) ? 'gone' : (console.error('apns', r.status, t), 'error');
+  for (const host of APNS_HOSTS) {
+    const r = await fetch(`${host}/3/device/${token}`, {
+      method: 'POST',
+      headers: { authorization: `bearer ${await apnsToken(k)}`, 'apns-topic': APNS_TOPIC, 'apns-push-type': 'alert', 'apns-priority': '10', 'content-type': 'application/json' },
+      body: JSON.stringify({ aps: { alert: { title: m.title, body: m.body }, sound: 'default', 'thread-id': m.tab }, tab: m.tab }),
+    });
+    if (r.ok) return 'ok';
+    const t = await r.text();
+    if (/BadDeviceToken/.test(t)) continue;   // not this service's token: try the other one
+    if (r.status === 410 || /Unregistered|DeviceTokenNotForTopic/.test(t)) return 'gone';
+    console.error('apns', host, r.status, t); return 'error';
+  }
+  return 'gone';   // neither service knows this token
 }
 
 // ---- Web Push (browser / home-screen web app) ----

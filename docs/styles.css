@@ -85,3 +85,4 @@ summary::before{content:'+';width:22px}details[open]>summary::before{content:'\2
 .week .row{flex-wrap:wrap;gap:4px 12px}.week .turnb{flex:1 1 150px}
 .sheet:focus{outline:none}
 .more{border:0;background:none;color:var(--teal);font-weight:600;font-size:16px;min-height:44px;padding:0 14px;flex:none}
+.tourpic{background:var(--bg)}.pic{display:inline-flex;align-items:center;justify-content:center;pointer-events:none}

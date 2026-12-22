@@ -253,6 +253,25 @@ async def t_week(pw, br):
     await d.page.click('[data-a=editask]'); await d.page.click(f'[data-day="{day(1)}"]'); await d.page.click('#f-ask button.btn:not([type=button])'); await d.toast()
     o = (await d.db_state())['asks'][0]; check('week: older ask given a day', o['on_date'] == day(1) and o['taken_by'] == 'marcus'); await d.close()
 
+async def t_tour(pw, br):
+    """Welcome screens: once per person, off for good however they're closed, back on request."""
+    saved = "window.__calls.filter(c => c[1] == 'updateUser').length"
+    a = App(pw, br, me='dana', db=family()); a.tour = True; await a.open(); p = a.page
+    check('tour: opens the first time', 'See who' in await a.text('#sheet') and '1 of 3' in await a.text('#sheet'))
+    await p.click('#sheet .tourpic'); check('tour: second screen', 'Add what needs doing' in await a.text('#sheet'))
+    await p.click('#sheet .btn[data-a=tour]'); t = await a.text('#sheet'); check('tour: organizer is offered the invite', 'Bring in your people' in t and 'Invite someone now' in t)
+    check('tour: not marked seen before the end', await p.evaluate(saved) == 0)
+    await p.click('#sheet .btn[data-a=close]'); check('tour: finishing turns it off for the account', await p.evaluate(saved) == 1 and not await p.is_visible('#sheet'))
+    await p.reload(); await p.wait_for_selector('.week'); await p.wait_for_timeout(200); check('tour: does not come back', not await p.is_visible('#sheet'))
+    await p.click('[data-a=settings]'); await p.click('#sheet [data-a=howto]'); check('tour: How this works opens it again', '1 of 3' in await a.text('#sheet') and "Don't show" not in await a.text('#sheet'))
+    await p.keyboard.press('Escape'); check('tour: no errors', not a.errors, a.errors); await a.close()
+    for how, act in (("Don't show this again", lambda p: p.click('#sheet .link[data-a=close]')), ('tapping outside', lambda p: p.mouse.click(195, 30)), ('Escape', lambda p: p.keyboard.press('Escape'))):
+        b = App(pw, br, me='jen', db=family()); b.tour = True; await b.open(); await act(b.page)
+        await b.page.wait_for_timeout(100); check(f'tour: {how} turns it off', await b.page.evaluate(saved) == 1 and not await b.page.is_visible('#sheet')); await b.close()
+    n = App(pw, br, me='new', db={}); n.tour = True; await n.open(); await n.page.fill('#sn', 'Pat'); await n.page.fill('#sc', 'Dad'); await n.page.click('#f-start button.btn'); await n.page.wait_for_selector('#sheet [data-a=tour]')
+    check('tour: a new organizer sees it, not the invite on top', '1 of 3' in await n.text('#sheet')); await n.page.click('#sheet [data-a=tour]'); await n.page.click('#sheet .btn[data-a=tour]'); await n.page.click('#sheet [data-a=tourinvite]')
+    await n.page.wait_for_selector('#sheet [data-a=sharelink]'); check('tour: leads into the invite', True); await n.close()
+
 async def t_organizers(pw, br):
     a = await App(pw, br, me='dana', db=family()).open(); p = a.page
     await p.click('[data-a=settings]'); await p.click('#sheet [data-a=person][data-id=dana]')
@@ -667,7 +686,7 @@ async def main():
     async with async_playwright() as pw:
         br = await pw.chromium.launch(executable_path=CHROME)
         tests = [lambda: t_reviewer(pw, br), lambda: t_drafts(pw, br), lambda: t_sign_in(pw, br, False), lambda: t_sign_in(pw, br, True), lambda: t_join_by_paste(pw, br),
-                 lambda: t_caregiver(pw, br), lambda: t_week(pw, br), lambda: t_organizers(pw, br), lambda: t_sibling_pays(pw, br, False), lambda: t_sibling_pays(pw, br, True),
+                 lambda: t_caregiver(pw, br), lambda: t_week(pw, br), lambda: t_organizers(pw, br), lambda: t_tour(pw, br), lambda: t_sibling_pays(pw, br, False), lambda: t_sibling_pays(pw, br, True),
                  lambda: t_claim(pw, br), lambda: t_android_extras(pw, br), lambda: t_stuck(pw, br), lambda: t_dates(pw, br), lambda: t_layout(pw, br), lambda: t_self_contained(pw, br), lambda: t_keyboard(pw, br), lambda: t_cost_split(pw, br), lambda: t_doses(pw, br), lambda: t_push(pw, br), lambda: t_former(pw, br), lambda: t_delete_account(pw, br)]
         for t in tests:
             try: await t()

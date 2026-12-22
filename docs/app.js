@@ -59,7 +59,7 @@ async function q(p) { const { data, error } = await p; if (error) throw error; r
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('on'), 3000); }
 // Focus goes to the panel, not its first box: that popped up the keyboard, which hid half the form and its buttons
 function sheet(html) { $('#sheet').innerHTML = html; $('#scrim').classList.add('on'); const el = $('#sheet'); el.scrollTop = 0; el.focus({ preventScroll: true }); }
-function closeSheet() { $('#scrim').classList.remove('on'); Draft.clear(); }
+function closeSheet() { $('#scrim').classList.remove('on'); Draft.clear(); if (S.tour) Tour.finish(); }
 // Unsaved text in Log time / Add cost / Update survives the screen refresh Android does when
 // light/dark mode changes. That refresh starts a new web view (sessionStorage is empty, the page opens at
 // the start URL), so the draft and the open tab go in localStorage and only count for 30 minutes.
@@ -177,7 +177,7 @@ if (NATIVE && Push.supported()) {
 }
 
 /* ---------- state ---------- */
-const S = { session: null, uid: null, circles: [], circleId: null, d: null, recSel: null, weekly: false, week: 0 };
+const S = { session: null, uid: null, circles: [], circleId: null, d: null, recSel: null, weekly: false, week: 0, tour: null };
 // Invite links always point at the public web app, which works with or without the Android app.
 const appUrl = () => NATIVE ? PUBLIC_URL : location.origin + location.pathname;
 
@@ -249,6 +249,7 @@ async function boot() {
     }
     render();
     Draft.restore();
+    Tour.start();
     if (Push.choice() === 'on' && Push.supported()) Push.enable(false).catch(e => console.warn('push', e));
   } catch (e) { fail(e); viewError(); }
 }
@@ -605,6 +606,7 @@ const Sheets = {
       ${field('hc', 'Cash App', `maxlength="40" placeholder="$yourname" value="${esc(h['Cash App'] || '')}"`)}
       <button class="btn wide">Save</button></form>
       ${S.circles.length > 1 ? `<div class="field"><h2>Switch circle</h2>${S.circles.map(c => `<button class="ghost" data-a="switch" data-id="${c.circle_id}">${esc(c.circles?.care_for || 'Circle')}${c.circle_id === S.circleId ? ' (current)' : ''}</button>`).join('')}</div>` : ''}
+      <button class="ghost wide" data-a="howto">How this works</button>
       <div class="m">Signed in as ${esc(S.session.user.email)}</div>
       <div class="pair"><button class="link" data-a="signout">Sign out</button><a class="link" href="${PUBLIC_URL}privacy.html" target="_blank" rel="noopener">Privacy policy</a></div>
       <button class="link" data-a="askdelete" style="color:var(--amber)">Delete my account</button>
@@ -621,6 +623,37 @@ const Sheets = {
       ${mine && (!org || spare) ? '<button class="ghost amb wide" data-a="askleave">Leave this circle</button>' : ''}
       ${mine && org && !spare ? '<div class="m">You\'re the only organizer. To step down or leave, make someone else an organizer first.</div>' : ''}
       <button class="ghost wide" data-a="settings">Back</button>`);
+  }
+};
+
+/* ---------- welcome screens ---------- */
+// Three short screens, shown by themselves once per person. Closing them any way (Next to the end, Don't show this
+// again, tapping outside, Back) turns them off for good: the choice is saved with the account, so other devices know too.
+// "How this works" in Settings opens them again on request.
+const Tour = {
+  seen: () => !!(S.session?.user?.user_metadata?.tour_done || store.get('ct-tour-' + S.uid)),
+  start() { if (this.seen() || $('#scrim.on')) return false; S.tour = 'first'; this.show(0); return true; },
+  finish() {
+    const first = S.tour === 'first'; S.tour = null;
+    if (!first) return;
+    store.set('ct-tour-' + S.uid, '1');
+    sb.auth.updateUser({ data: { tour_done: true } }).catch(e => console.warn('tour', e));   // saved on this device either way
+  },
+  show(n) {
+    const person = esc(careFor()), org = isOrganizer(), canPush = Push.supported() && Push.status() === 'off';
+    const pages = [
+      ['See who\'s doing what', `Home shows today and the next 6 days for ${person}. If something says <b class="need">Needs someone</b>, tap <b>I'll do it</b> and it's yours.`,
+        `<div class="day today" style="border:0"><div class="date"><span>Today</span><b>${+todayISO().slice(8)}</b></div><div class="grow"><div class="row"><div class="grow"><div class="t">Trip to the store</div><div class="m">2:00 pm · <b class="need">Needs someone</b></div></div><span class="ghost amb pic">I'll do it</span></div></div></div>`],
+      ['Add what needs doing', 'Tap <b>Add</b>. Say what it is, pick a day, and choose who\'s doing it. If nobody has it yet, your circle can see it needs someone.',
+        '<div class="row"><div class="grow"><div class="t">Who\'s doing what</div></div><span class="btn pic">Add</span></div>'],
+      org ? ['Bring in your people', 'Send one link by text to family, friends or anyone helping. Nobody gets in until you approve them.', '']
+        : ['Stay in the loop', 'Turn on notifications to hear when something needs doing. You can change this any time in Settings.', '']
+    ];
+    const [title, text, pic] = pages[n], last = n === pages.length - 1, extra = !last ? '' : org ? '<button class="ghost wide" data-a="tourinvite">Invite someone now</button>' : canPush ? '<button class="ghost wide" data-a="tourpush">Turn on notifications</button>' : '';
+    sheet(`<div class="m">${n + 1} of ${pages.length}</div>${head(title)}${pic ? `<div class="card tourpic" aria-hidden="true" data-a="tour" data-n="${n + 1}">${pic}</div>` : ''}<p style="margin:0">${text}</p>
+      <button class="btn wide" data-a="${last ? 'close' : 'tour'}" data-n="${n + 1}">${last ? 'Done' : 'Next'}</button>${extra}
+      ${n ? `<button class="link" data-a="tour" data-n="${n - 1}" style="align-self:center">Back</button>` : ''}
+      ${S.tour === 'first' ? (last ? '<div class="m" style="text-align:center">You won\'t see this again. To look back, open Settings and tap “How this works.”</div>' : '<button class="link" data-a="close" style="align-self:center">Don\'t show this again</button>') : last ? '' : '<button class="link" data-a="close" style="align-self:center">Close</button>'}`);
   }
 };
 
@@ -669,6 +702,14 @@ document.addEventListener('click', async e => {
     case 'noinvite': store.set('ct-invite', null); return boot();
     case 'switch': store.set('ct-circle', b.dataset.id); closeSheet(); S.circleId = b.dataset.id; return act(async () => {}, 'Switched circle');
     case 'log': return Sheets.log();
+    case 'howto': S.tour = 'again'; return Tour.show(0);
+    case 'tour': return Tour.show(+b.dataset.n);
+    case 'tourinvite': closeSheet(); return Sheets.invite();
+    case 'tourpush': {
+      closeSheet(); let ok = false;
+      try { ok = await Push.enable(true); } catch (err) { return fail(err); }
+      render(); return toast(ok ? 'Notifications are on' : 'Notifications are off. You can turn them on in Settings.');
+    }
     case 'plan': return Sheets.ask(null, b.dataset.date || '');
     case 'editask': return Sheets.ask(ask);
     case 'turn': return Sheets.turn(ask, b.dataset.date || '');
@@ -853,7 +894,8 @@ document.addEventListener('submit', async e => {
     if (f.id === 'f-start') {
       const c = await q(sb.rpc('create_circle', { p_care_for: $('#sc').value.trim(), p_name: $('#sn').value.trim() }));
       store.set('ct-circle', c);
-      await boot(); return Sheets.invite();
+      await boot(); if (!S.tour) Sheets.invite();   // the last welcome screen offers the invite
+      return;
     }
     if (f.id === 'f-ask') {
       const title = $('#at').value.trim(), date = $('#ad').value || null, time = $('#ah').value.slice(0, 5) || null, taker = $('#aw').value || null;

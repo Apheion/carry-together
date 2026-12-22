@@ -51,7 +51,7 @@ class App:
         self.page = await self.ctx.new_page()
         self.page.on('pageerror', lambda e: self.errors.append('pageerror: ' + str(e)))
         self.page.on('console', lambda m: m.type == 'error' and self.errors.append('console: ' + m.text))
-        fake = {'me': self.me, 'db': self.db or {}, 'signInAs': self.sign_in_as}
+        fake = {'me': self.me, 'db': self.db or {}, 'signInAs': self.sign_in_as, 'tour': getattr(self, 'tour', False)}
         await self.page.add_init_script(f'window.__FAKE = {json.dumps(fake)};')
         if self.native:
             await self.page.add_init_script(NATIVE_JS)

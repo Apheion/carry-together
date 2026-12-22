@@ -7,7 +7,7 @@ let n = 1000; const uid = () => 'id' + (++n);
 const now = () => new Date().toISOString();
 window.__calls = [];
 const listeners = [];
-let session = F.me ? { user: { id: F.me, email: F.me + '@example.com' } } : null;
+let session = F.me ? { user: { id: F.me, email: F.me + '@example.com', user_metadata: { tour_done: !F.tour } } } : null;
 
 function builder(table) {
   let rows = null, op = 'select', payload = null, filters = [], orders = [], lim = null, single = false, join = null;
@@ -141,14 +141,15 @@ export function createClient() {
       signInWithPassword: async a => {
         window.__calls.push(['auth', 'password', a.email]);
         if (a.email !== 'review@fieldvectorhq.com' || a.password !== 'test-review-pass') return { error: { message: 'Invalid login credentials' } };
-        session = { user: { id: F.signInAs || 'reviewer', email: a.email } }; listeners.forEach(f => f('SIGNED_IN')); return { error: null };
+        session = { user: { id: F.signInAs || 'reviewer', email: a.email, user_metadata: { tour_done: !F.tour } } }; listeners.forEach(f => f('SIGNED_IN')); return { error: null };
       },
       verifyOtp: async a => {
         window.__calls.push(['auth', 'verify', a]);
         if (a.token !== '123456') return { error: { message: 'Token has expired or is invalid' } };
-        session = { user: { id: F.signInAs || 'new-user', email: a.email } }; listeners.forEach(f => f('SIGNED_IN')); return { error: null };
+        session = { user: { id: F.signInAs || 'new-user', email: a.email, user_metadata: { tour_done: !F.tour } } }; listeners.forEach(f => f('SIGNED_IN')); return { error: null };
       },
       onAuthStateChange: f => { listeners.push(f); return { data: { subscription: { unsubscribe() {} } } }; },
+      updateUser: async ({ data }) => { window.__calls.push(['auth', 'updateUser', data]); Object.assign(session.user.user_metadata, data); return { error: null }; },
       signOut: async () => { session = null; listeners.forEach(f => f('SIGNED_OUT')); return { error: null }; }
     },
     from: builder,

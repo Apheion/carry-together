@@ -6,6 +6,8 @@ self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 self.addEventListener('push', e => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch { d = { title: 'Carry Together', body: e.data && e.data.text() }; }
+  // An open copy of the app reloads what it shows
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(ws => ws.forEach(w => w.postMessage('ct-refresh'))).catch(() => {}));
   e.waitUntil(self.registration.showNotification(d.title || 'Carry Together', {
     body: d.body || '', tag: d.tag, renotify: !!d.tag, icon: 'icon-192.png', badge: 'icon-192.png', data: { url: d.url || './#home' }
   }));

@@ -82,7 +82,7 @@ summary{color:var(--teal);font-weight:600;font-size:16.5px;min-height:44px;displ
 summary::before{content:'+';width:22px}details[open]>summary::before{content:'\2013'}
 .check{display:flex;gap:12px;align-items:flex-start;color:var(--ink);font-weight:400}
 .check input{width:26px;height:26px;min-height:0;flex:none;margin:0;accent-color:var(--teal)}
-.week .row{flex-wrap:wrap;gap:4px 12px}.week .turnb{flex:1 1 150px}
+.week .row{flex-wrap:wrap;gap:4px 12px}.week .turnb{flex:1 1 116px}
 .sheet:focus{outline:none}
-.more{border:0;background:none;color:var(--teal);font-weight:600;font-size:16px;min-height:44px;padding:0 14px;flex:none}
+.more{border:0;background:none;color:var(--teal);font-weight:600;font-size:16px;min-height:44px;padding:0 0 0 8px;flex:none}
 .tourpic{background:var(--bg)}.pic{display:inline-flex;align-items:center;justify-content:center;pointer-events:none}

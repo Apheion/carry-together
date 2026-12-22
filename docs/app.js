@@ -324,7 +324,20 @@ function fitStats() {
 }
 window.addEventListener('resize', fitStats);
 window.addEventListener('hashchange', () => { if (S.d) { render(); $('#screen').scrollTop = 0; } });
-document.addEventListener('visibilitychange', async () => { if (document.visibilityState === 'visible' && S.d) { try { await loadData(); render(); } catch {} } });
+// Keep an open screen current: when the app comes back into view, when an alert arrives (sw.js tells us), and every
+// two minutes while it's showing. Never while a form or question is open, and only redraws if something changed.
+async function refresh() {
+  const idle = () => document.visibilityState === 'visible' && S.d && !$('#scrim.on') && !document.activeElement?.matches('input, textarea, select');
+  if (!idle()) return;
+  const circle = S.circleId, was = JSON.stringify(S.d);
+  try { await loadData(); } catch { return; }
+  if (circle !== S.circleId || JSON.stringify(S.d) === was) return;
+  if (!idle()) return;   // they opened something meanwhile; the new data shows next time the screen is drawn
+  const y = $('#screen').scrollTop; render(); $('#screen').scrollTop = y;
+}
+document.addEventListener('visibilitychange', refresh);
+setInterval(refresh, 120e3);
+if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener?.('message', e => { if (e.data === 'ct-refresh') refresh(); });
 
 const hr = '<hr style="border:0;border-top:1px solid var(--line);margin:0">';
 const V = {

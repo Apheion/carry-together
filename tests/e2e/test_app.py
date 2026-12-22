@@ -272,6 +272,20 @@ async def t_tour(pw, br):
     check('tour: a new organizer sees it, not the invite on top', '1 of 3' in await n.text('#sheet')); await n.page.click('#sheet [data-a=tour]'); await n.page.click('#sheet .btn[data-a=tour]'); await n.page.click('#sheet [data-a=tourinvite]')
     await n.page.wait_for_selector('#sheet [data-a=sharelink]'); check('tour: leads into the invite', True); await n.close()
 
+async def t_refresh(pw, br):
+    """An open screen picks up what others add, but never while a form is open."""
+    a = await App(pw, br, me='jen', db=family()).open(); p = a.page
+    add = "window.__FAKE.db.asks.push({...window.__FAKE.db.asks[0], id: '%s', title: '%s'})"
+    wake = "document.dispatchEvent(new Event('visibilitychange'))"
+    await p.evaluate(add % ('n1', 'New from Dana')); await p.evaluate(wake); await p.wait_for_timeout(300)
+    check('refresh: new item appears by itself', 'New from Dana' in await a.text())
+    await p.click('.week .head [data-a=plan]'); await p.fill('#at', 'half typed'); await p.evaluate(add % ('n2', 'Second one')); await p.evaluate(wake); await p.wait_for_timeout(300)
+    check('refresh: an open form is left alone', await p.input_value('#at') == 'half typed' and 'Second one' not in await a.text())
+    await p.keyboard.press('Escape'); await p.evaluate(wake); await p.wait_for_timeout(300); check('refresh: catches up after the form closes', 'Second one' in await a.text())
+    await p.set_viewport_size({'width': 360, 'height': 780}); await p.wait_for_timeout(100)
+    check('week: Details sits beside the item on a narrow phone', await p.evaluate("(() => { const b = document.querySelector('.week .more'), t = b.parentElement.querySelector('.turnb'); return Math.abs((b.getBoundingClientRect().top + b.getBoundingClientRect().bottom) / 2 - (t.getBoundingClientRect().top + t.getBoundingClientRect().bottom) / 2) < 8; })()"))
+    check('refresh: no errors', not a.errors, a.errors); await a.close()
+
 async def t_organizers(pw, br):
     a = await App(pw, br, me='dana', db=family()).open(); p = a.page
     await p.click('[data-a=settings]'); await p.click('#sheet [data-a=person][data-id=dana]')
@@ -686,7 +700,7 @@ async def main():
     async with async_playwright() as pw:
         br = await pw.chromium.launch(executable_path=CHROME)
         tests = [lambda: t_reviewer(pw, br), lambda: t_drafts(pw, br), lambda: t_sign_in(pw, br, False), lambda: t_sign_in(pw, br, True), lambda: t_join_by_paste(pw, br),
-                 lambda: t_caregiver(pw, br), lambda: t_week(pw, br), lambda: t_organizers(pw, br), lambda: t_tour(pw, br), lambda: t_sibling_pays(pw, br, False), lambda: t_sibling_pays(pw, br, True),
+                 lambda: t_caregiver(pw, br), lambda: t_week(pw, br), lambda: t_organizers(pw, br), lambda: t_tour(pw, br), lambda: t_refresh(pw, br), lambda: t_sibling_pays(pw, br, False), lambda: t_sibling_pays(pw, br, True),
                  lambda: t_claim(pw, br), lambda: t_android_extras(pw, br), lambda: t_stuck(pw, br), lambda: t_dates(pw, br), lambda: t_layout(pw, br), lambda: t_self_contained(pw, br), lambda: t_keyboard(pw, br), lambda: t_cost_split(pw, br), lambda: t_doses(pw, br), lambda: t_push(pw, br), lambda: t_former(pw, br), lambda: t_delete_account(pw, br)]
         for t in tests:
             try: await t()

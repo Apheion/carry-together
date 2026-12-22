@@ -747,9 +747,11 @@ document.addEventListener('click', async e => {
         if (a === 'droponce') await q(sb.from('asks').update({ taken_by: null }).eq('id', ask.id).eq('taken_by', holder).select());
         else await q(sb.rpc('release_turn', { p_ask: ask.id, p_date: date, p_every: every }));
       } catch (err) { busy(b, false); return fail(err); }
+      // Alert the circle. If that fails the turn is still open, and they're offered a text below.
+      if (!b.dataset.quiet) await q(sb.from('gaps').insert({ circle_id: S.circleId, ask_id: ask.id, on_date: date || null, every_week: every, person: holder, by_user: S.uid })).catch(e => console.warn('gap alert', e));
       await act(async () => {}, b.dataset.quiet ? 'OK, not logged' : 'It needs someone now');
       const when = every || !date ? whenOf(ask) : whenText(date, ask.at_time, false);
-      if (!b.dataset.quiet && others().length) offerShare('It needs someone now', `Can someone cover for ${holder === S.uid ? 'me' : plain(holder)}? ${ask.title}${when ? ' (' + when + ')' : ''}. Claim it in Carry Together: ${appUrl()}#home`, 'It shows as needing someone on Home. Want to text everyone so they know?');
+      if (!b.dataset.quiet && others().length) offerShare('It needs someone now', `Can someone cover for ${holder === S.uid ? 'me' : plain(holder)}? ${ask.title}${when ? ' (' + when + ')' : ''}. Claim it in Carry Together: ${appUrl()}#home`);
       return;
     }
     case 'askend':

@@ -187,6 +187,7 @@ async def t_week(pw, br):
     await p.click('#sheet [data-a=drop]'); await p.wait_for_selector('#sheet [data-a=sharelink]')
     check('week: giving one up offers to text the circle', 'cover for me' in await p.get_attribute('#sheet [data-a=sharelink]', 'data-text'))
     await p.click('#sheet [data-a=close]')
+    g = (await a.db_state())['gaps']; check('gap alert: the circle is told who, what and which day', len(g) == 1 and g[0]['ask_id'] == 'a4' and g[0]['on_date'] == day(1) and g[0]['person'] == 'jen' and not g[0]['every_week'], g)
     check('week: that day now needs someone', 'Needs someone' in await p.inner_text(item('a4', 1)))
     await p.click('[data-a=week][data-n="1"]')
     check('week: the week after is still hers', 'You' in await p.inner_text(item('a4', 8)))
@@ -236,7 +237,7 @@ async def t_week(pw, br):
     # A missed turn asks what happened
     f = family(); f['turns'] = [x for x in f['turns'] if not (x['ask_id'] == 'a6' and x['on_date'] == day(-7))]
     d = await App(pw, br, me='dana', db=f).open(); check('week: asks about an unmarked turn', 'Did these happen?' in await d.text())
-    await d.page.click('.warm [data-a=drop]'); await d.toast(); check('week: "No" clears it without texting anyone', 'Did these happen?' not in await d.text() and not await d.page.is_visible('#sheet')); await d.close()
+    await d.page.click('.warm [data-a=drop]'); await d.toast(); check('gap alert: none for a past day', not (await d.db_state())['gaps']); check('week: "No" clears it without texting anyone', 'Did these happen?' not in await d.text() and not await d.page.is_visible('#sheet')); await d.close()
     # Two circles: switching is on Home; opening a form doesn't pop up the keyboard
     f = family(); f['circles'].append(dict(id='c2', care_for='Archie')); f['members'].append(dict(f['members'][0], circle_id='c2'))
     d = await App(pw, br, me='dana', db=f).open(); p = d.page

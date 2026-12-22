@@ -48,6 +48,15 @@ async function compose(table: string, event: string, id: string | null, circle: 
     return { key: `asks:${id}`, msg: { to: everyoneBut(a.created_by), tab: 'asks',
       title: `${C.careFor}: ${C.name(a.created_by)} needs help`, body: clip(a.title, 120) + (a.when_text ? ` (${a.when_text})` : '') } };
   }
+  if (table === 'gaps' && event === 'insert') {   // someone can't make their turn
+    const g = await get('gaps'); if (!g) return { key: '', msg: null };
+    const { data: a } = await db.from('asks').select('*').eq('id', g.ask_id).eq('circle_id', circle).single();
+    if (!a) return { key: '', msg: null };
+    const day = (o: Intl.DateTimeFormatOptions) => new Date(g.on_date + 'T12:00:00Z').toLocaleDateString('en-US', { timeZone: 'UTC', ...o });
+    const when = !g.on_date ? '' : g.every_week ? ` every ${day({ weekday: 'long' })}` : ` on ${day({ weekday: 'short', month: 'short', day: 'numeric' })}`;
+    return { key: `gaps:${id}`, msg: { to: everyoneBut(g.by_user), tab: 'home',
+      title: `${C.careFor}: ${g.person ? C.name(g.person) : 'Someone'} can't make it`, body: `${clip(a.title, 100)}${when} needs someone. Can you help?` } };
+  }
   if (table === 'updates' && event === 'insert') {
     const u = await get('updates'); if (!u) return { key: '', msg: null };
     return { key: `updates:${id}`, msg: { to: everyoneBut(u.author), tab: 'home',

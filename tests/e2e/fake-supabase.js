@@ -2,7 +2,7 @@
 // window.__FAKE = { me, db } is set by the test before the app loads. Tables are arrays of rows.
 const F = window.__FAKE || { me: null, db: {} };
 const db = F.db;
-for (const t of ['circles', 'members', 'invites', 'asks', 'costs', 'entries', 'updates', 'update_reads', 'payments', 'nudges', 'meds', 'doses', 'push_subs', 'turns']) db[t] ||= [];
+for (const t of ['circles', 'members', 'invites', 'asks', 'costs', 'entries', 'updates', 'update_reads', 'payments', 'nudges', 'meds', 'doses', 'push_subs', 'turns', 'gaps']) db[t] ||= [];
 let n = 1000; const uid = () => 'id' + (++n);
 const now = () => new Date().toISOString();
 window.__calls = [];

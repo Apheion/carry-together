@@ -2,7 +2,7 @@
 Run: python3 tests/e2e/test_app.py"""
 import asyncio, copy, sys, traceback
 from playwright.async_api import async_playwright
-from harness import App, CHROME, APP, route, WEBPUSH_JS
+from harness import App, CHROME, APP, DOCS, route, WEBPUSH_JS
 from fixtures import family
 
 RESULTS = []
@@ -549,12 +549,30 @@ async def t_keyboard(pw, br):
     check('keyboard: no errors', not a.errors, a.errors)
     await a.close()
 
+async def t_self_contained(pw, br):
+    # The real library (not the fake) with every outside address blocked: the app must still open, asking for nothing
+    ctx = await br.new_context(viewport={'width': 390, 'height': 844}); p = await ctx.new_page(); outside, errs = [], []
+    async def only_app(r):
+        u = r.request.url
+        if not u.startswith(APP): outside.append(u); return await r.abort()
+        f = DOCS / (u[len(APP):].split('?')[0].split('#')[0] or 'index.html')
+        if not f.is_file(): return await r.fulfill(status=404, body='')
+        await r.fulfill(path=str(f), content_type={'.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.woff2': 'font/woff2', '.svg': 'image/svg+xml'}.get(f.suffix, 'application/octet-stream'))
+    await ctx.route('**/*', only_app); p.on('pageerror', lambda e: errs.append(str(e)))
+    await p.goto(APP + 'index.html'); await p.wait_for_selector('#em', timeout=8000)
+    fonts = await p.evaluate("document.fonts.ready.then(() => [...document.fonts].filter(f => f.status === 'loaded').map(f => f.family).sort())")
+    check('self-contained: opens to sign-in with no outside downloads', not outside and not errs, (outside, errs))
+    check('self-contained: its own fonts load', {'Inter', 'Manrope'} <= set(x.strip('"') for x in fonts), fonts)
+    for page in ['privacy.html', 'support.html', 'delete-account.html']: await p.goto(APP + page)
+    check('self-contained: legal and support pages too', not outside, outside)
+    await ctx.close()
+
 async def main():
     async with async_playwright() as pw:
         br = await pw.chromium.launch(executable_path=CHROME)
         tests = [lambda: t_reviewer(pw, br), lambda: t_drafts(pw, br), lambda: t_sign_in(pw, br, False), lambda: t_sign_in(pw, br, True), lambda: t_join_by_paste(pw, br),
                  lambda: t_caregiver(pw, br), lambda: t_sibling_pays(pw, br, False), lambda: t_sibling_pays(pw, br, True),
-                 lambda: t_claim(pw, br), lambda: t_android_extras(pw, br), lambda: t_stuck(pw, br), lambda: t_dates(pw, br), lambda: t_layout(pw, br), lambda: t_keyboard(pw, br), lambda: t_cost_split(pw, br), lambda: t_doses(pw, br), lambda: t_push(pw, br), lambda: t_former(pw, br), lambda: t_delete_account(pw, br)]
+                 lambda: t_claim(pw, br), lambda: t_android_extras(pw, br), lambda: t_stuck(pw, br), lambda: t_dates(pw, br), lambda: t_layout(pw, br), lambda: t_self_contained(pw, br), lambda: t_keyboard(pw, br), lambda: t_cost_split(pw, br), lambda: t_doses(pw, br), lambda: t_push(pw, br), lambda: t_former(pw, br), lambda: t_delete_account(pw, br)]
         for t in tests:
             try: await t()
             except Exception as e: RESULTS.append((f'CRASH in test', False, traceback.format_exc(limit=3)))

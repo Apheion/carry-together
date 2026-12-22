@@ -1,4 +1,4 @@
-import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
+import { createClient } from './vendor/supabase.js';
 import { SUPABASE_URL, SUPABASE_KEY, VAPID_PUBLIC_KEY, MEDS_FOR_EVERYONE } from './config.js';
 import { balances, sharers, hoursByMember, csv, payLink } from './ledger.js';
 

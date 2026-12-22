@@ -5,10 +5,8 @@ from playwright.async_api import async_playwright
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DOCS, HERE = ROOT / 'docs', pathlib.Path(__file__).resolve().parent
 APP = 'https://app.test/'
-SUPA = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm'
+SUPA = APP + 'vendor/supabase.js'   # swapped for the fake backend
 CHROME = '/usr/bin/google-chrome'
-# Fonts can't be fetched here, so map the app's fonts to local Inter.
-FONT_CSS = "@font-face{font-family:Manrope;src:local('Inter Display Bold'),local('Inter Bold');font-weight:600 800}"
 
 NATIVE_JS = """window.__native = {opened: [], shared: [], files: {}, back: null, exited: false, bars: [], ls: {}, pushPerm: 'prompt', pushAnswer: 'granted'};
 // Mirrors Capacitor's injected native bridge: isNativePlatform, nativePromise, addListener. No registerPlugin.
@@ -39,8 +37,6 @@ async def route(r):
         if f.is_file():
             return await r.fulfill(path=str(f), content_type=mimetypes.guess_type(str(f))[0] or 'application/octet-stream')
         return await r.fulfill(status=404, body='not found')
-    if 'fonts.googleapis.com' in url:
-        return await r.fulfill(body=FONT_CSS, content_type='text/css')
     return await r.abort()
 
 class App:

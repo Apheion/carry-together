@@ -163,7 +163,7 @@ async function sendApns(k: { pem: string; id: string }, token: string, m: Msg): 
 // ---- Web Push (browser / home-screen web app) ----
 async function sendWeb(sub: string, m: Msg): Promise<'ok' | 'gone' | 'error'> {
   try {
-    await webpush.sendNotification(JSON.parse(sub), JSON.stringify({ title: m.title, body: m.body, url: `${APP_URL}#${m.tab}`, tag: m.tab }), { TTL: 86400 });
+    await webpush.sendNotification(JSON.parse(sub), JSON.stringify({ title: m.title, body: m.body, url: `${APP_URL}#${m.tab}`, tag: m.tab }), { TTL: 86400, urgency: 'high' });
     return 'ok';
   } catch (e: any) {
     if (e?.statusCode === 404 || e?.statusCode === 410) return 'gone';

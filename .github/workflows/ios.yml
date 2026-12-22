@@ -29,7 +29,9 @@ env:
 
 jobs:
   build:
-    runs-on: macos-15
+    # GitHub's rented Mac by default. To build on FieldVector's own Mac mini, set the repository variable
+    # IOS_RUNNER to ["self-hosted","macOS","ARM64"]; delete the variable to go back.
+    runs-on: ${{ fromJSON(vars.IOS_RUNNER || '"macos-15"') }}
     timeout-minutes: 45
     env:
       BUILD_NUMBER: ${{ github.run_number }}
@@ -44,8 +46,11 @@ jobs:
 
       - name: Xcode version
         run: |
-          sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
-          xcodebuild -version
+          # Newest Xcode on this Mac, chosen for this job only (no admin password needed)
+          X="$(ls -d /Applications/Xcode_*.app /Applications/Xcode.app 2>/dev/null | sort -V | tail -1)"
+          [ "$RUNNER_ENVIRONMENT" = "self-hosted" ] && [ -d /Applications/Xcode.app ] && X=/Applications/Xcode.app
+          echo "DEVELOPER_DIR=$X/Contents/Developer" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$X/Contents/Developer" xcodebuild -version
 
       - name: Install Capacitor (iOS)
         run: |

@@ -53,9 +53,10 @@ async function compose(table: string, event: string, id: string | null, circle: 
     const { data: a } = await db.from('asks').select('*').eq('id', g.ask_id).eq('circle_id', circle).single();
     if (!a) return { key: '', msg: null };
     const day = (o: Intl.DateTimeFormatOptions) => new Date(g.on_date + 'T12:00:00Z').toLocaleDateString('en-US', { timeZone: 'UTC', ...o });
-    const when = !g.on_date ? '' : g.every_week ? ` every ${day({ weekday: 'long' })}` : ` on ${day({ weekday: 'short', month: 'short', day: 'numeric' })}`;
+    const who = g.person ? C.name(g.person) : 'Someone';   // name first: phones cut long titles
+    const title = !g.on_date ? `${who} can't make it` : g.every_week ? `${who} can't do ${day({ weekday: 'long' })}s any more` : `${who} can't make it ${day({ weekday: 'short', month: 'short', day: 'numeric' })}`;
     return { key: `gaps:${id}`, msg: { to: everyoneBut(g.by_user), tab: 'home',
-      title: `${C.careFor}: ${g.person ? C.name(g.person) : 'Someone'} can't make it`, body: `${clip(a.title, 100)}${when} needs someone. Can you help?` } };
+      title, body: `${clip(a.title, 100)} needs someone. Can you help with ${C.careFor}?` } };
   }
   if (table === 'updates' && event === 'insert') {
     const u = await get('updates'); if (!u) return { key: '', msg: null };

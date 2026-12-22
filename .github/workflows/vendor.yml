@@ -1,0 +1,43 @@
+# Bundles the outside code and fonts the app needs into docs/vendor/, so nothing is downloaded when the app starts.
+# Runs only when this file changes (e.g. to raise a version below) or by hand, and commits the result.
+name: Vendor libraries
+
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/vendor.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  vendor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Bundle
+        run: |
+          mkdir -p "$RUNNER_TEMP/v" docs/vendor
+          cd "$RUNNER_TEMP/v"
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund @supabase/supabase-js@2.45.4 esbuild@0.24.0 @fontsource-variable/inter@5.1.0 @fontsource-variable/manrope@5.1.0
+          echo "export { createClient } from '@supabase/supabase-js';" > entry.js
+          OUT="$GITHUB_WORKSPACE/docs/vendor"
+          npx esbuild entry.js --bundle --minify --format=esm --platform=browser --target=es2020 --legal-comments=inline --outfile="$OUT/supabase.js"
+          cp node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2 "$OUT/inter.woff2"
+          cp node_modules/@fontsource-variable/inter/files/inter-latin-ext-wght-normal.woff2 "$OUT/inter-ext.woff2"
+          cp node_modules/@fontsource-variable/manrope/files/manrope-latin-wght-normal.woff2 "$OUT/manrope.woff2"
+          cp node_modules/@fontsource-variable/manrope/files/manrope-latin-ext-wght-normal.woff2 "$OUT/manrope-ext.woff2"
+          { echo "== supabase-js"; cat node_modules/@supabase/supabase-js/LICENSE; echo; echo "== Inter"; cat node_modules/@fontsource-variable/inter/LICENSE; echo; echo "== Manrope"; cat node_modules/@fontsource-variable/manrope/LICENSE; } > "$OUT/LICENSES.txt"
+          ls -la "$OUT"
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/vendor
+          git diff --cached --quiet || { git commit -m "Vendor supabase-js 2.45.4, Inter and Manrope [skip ci]"; git push; }

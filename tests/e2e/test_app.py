@@ -542,6 +542,10 @@ async def t_keyboard(pw, br):
     await p.evaluate("() => { delete visualViewport.height; visualViewport.dispatchEvent(new Event('resize')); }")
     h = await p.evaluate("document.querySelector('.phone').getBoundingClientRect().height")
     check('keyboard: full height back when it closes', h == 844, h)
+    # Hardware keyboard: only the thin bar shows, the height stays the same, and iOS still slides the page
+    await p.evaluate("() => window.scrollTo(0, 60)"); await p.wait_for_timeout(150)
+    r = await p.evaluate("({ y: scrollY, top: document.querySelector('.phone').getBoundingClientRect().top })")
+    check('keyboard: thin bar only, page stays put', r['y'] == 0 and r['top'] == 0, r)
     check('keyboard: no errors', not a.errors, a.errors)
     await a.close()
 

@@ -89,13 +89,15 @@ const VV = window.visualViewport;
 function fitKeyboard() {
   if (VV.scale > 1.01) return;   // pinch-zoomed, not a keyboard
   const root = document.documentElement, typing = document.activeElement?.matches('input, textarea, select');
+  // The page itself never scrolls (main and the sheet do), so any slide while typing is iOS's. With a hardware
+  // keyboard only a thin bar shows and the height may not change, so undo the slide before looking at the height.
+  if (typing && (window.scrollY || VV.offsetTop)) window.scrollTo(0, 0);
   if (!typing || window.innerHeight - VV.height < 20) { root.style.removeProperty('--app-h'); return; }
   const h = Math.round(VV.height) + 'px', changed = root.style.getPropertyValue('--app-h') !== h;
   root.style.setProperty('--app-h', h);
-  if (window.scrollY || VV.offsetTop) window.scrollTo(0, 0);
   if (changed) document.activeElement.scrollIntoView({ block: 'nearest' });
 }
-if (VV) { VV.addEventListener('resize', fitKeyboard); VV.addEventListener('scroll', fitKeyboard); document.addEventListener('focusin', () => requestAnimationFrame(fitKeyboard)); }
+if (VV) { VV.addEventListener('resize', fitKeyboard); VV.addEventListener('scroll', fitKeyboard); window.addEventListener('scroll', fitKeyboard); document.addEventListener('focusin', () => requestAnimationFrame(fitKeyboard)); }
 function fail(e) { console.error(e); toast(e?.message?.includes('Failed to fetch') ? 'No connection. Try again in a moment.' : (e?.message || 'Something went wrong')); }
 
 // Share text with siblings: native share sheet on phones, else a text message, else copy.

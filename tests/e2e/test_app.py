@@ -236,6 +236,12 @@ async def t_week(pw, br):
     f = family(); f['turns'] = [x for x in f['turns'] if not (x['ask_id'] == 'a6' and x['on_date'] == day(-7))]
     d = await App(pw, br, me='dana', db=f).open(); check('week: asks about an unmarked turn', 'Did these happen?' in await d.text())
     await d.page.click('.warm [data-a=drop]'); await d.toast(); check('week: "No" clears it without texting anyone', 'Did these happen?' not in await d.text() and not await d.page.is_visible('#sheet')); await d.close()
+    # Two circles: switching is on Home; opening a form doesn't pop up the keyboard
+    f = family(); f['circles'].append(dict(id='c2', care_for='Archie')); f['members'].append(dict(f['members'][0], circle_id='c2'))
+    d = await App(pw, br, me='dana', db=f).open(); p = d.page
+    await p.click('.week .head [data-a=plan]'); check('forms: no box is focused on opening, so no keyboard', await p.evaluate("document.activeElement.id") == 'sheet'); await p.keyboard.press('Escape')
+    await p.click('[data-a=circles]'); await p.click('#sheet [data-a=switch][data-id=c2]'); await p.wait_for_function("document.querySelector('#screen').innerText.includes('Caring for Archie')")
+    check('circles: switched from Home', True); await d.close()
     # An odd time saved earlier survives a change to something else
     f = family(); f['asks'][0]['at_time'] = '02:56'; d = await App(pw, br, me='dana', db=f).open(); await d.page.click('.week .turnb[data-id=a1]'); await d.page.click('#sheet [data-a=editask]')
     await d.page.fill('#at', 'Cardiology'); await d.page.click('#f-ask button.btn:not([type=button])'); await d.toast()

@@ -83,3 +83,4 @@ summary::before{content:'+';width:22px}details[open]>summary::before{content:'\2
 .check{display:flex;gap:12px;align-items:flex-start;color:var(--ink);font-weight:400}
 .check input{width:26px;height:26px;min-height:0;flex:none;margin:0;accent-color:var(--teal)}
 .week .row{flex-wrap:wrap;gap:4px 12px}.week .turnb{flex:1 1 150px}
+.sheet:focus{outline:none}

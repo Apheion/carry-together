@@ -57,7 +57,8 @@ const store = { get(k) { try { return localStorage.getItem(k) } catch { return n
 async function q(p) { const { data, error } = await p; if (error) throw error; return data; }
 
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('on'), 3000); }
-function sheet(html) { $('#sheet').innerHTML = html; $('#scrim').classList.add('on'); $('#sheet input, #sheet textarea, #sheet button')?.focus(); }
+// Focus goes to the panel, not its first box: that popped up the keyboard, which hid half the form and its buttons
+function sheet(html) { $('#sheet').innerHTML = html; $('#scrim').classList.add('on'); const el = $('#sheet'); el.scrollTop = 0; el.focus({ preventScroll: true }); }
 function closeSheet() { $('#scrim').classList.remove('on'); Draft.clear(); }
 // Unsaved text in Log time / Add cost / Update survives the screen refresh Android does when
 // light/dark mode changes. That refresh starts a new web view (sessionStorage is empty, the page opens at
@@ -332,7 +333,7 @@ const V = {
     const shades = ['var(--teal)', '#6FB3A9', '#A9CBC4', '#C9D9D5', '#DCE7E4'];
     const totalH = Object.values(hrs).reduce((a, b) => a + b, 0);
     const seen = u ? d.reads.filter(r => r.update_id === u.id && r.user_id !== u.author).map(r => plain(r.user_id)) : [];
-    return `<div class="top"><div class="grow"><div class="eyebrow">Caring for ${esc(careFor())} · ${d.members.map(m => esc(m.display_name)).join(', ')}</div><h1>This week</h1></div><button class="ghost" data-a="log">Log time</button></div>
+    return `<div class="top"><div class="grow"><div class="eyebrow">Caring for ${esc(careFor())} · ${d.members.map(m => esc(m.display_name)).join(', ')}</div><h1>This week</h1>${S.circles.length > 1 ? '<button class="link" data-a="circles">Switch circle</button>' : ''}</div><button class="ghost" data-a="log">Log time</button></div>
     ${isOrganizer() ? d.pending.map(p => `<section class="card warm"><div class="t">${esc(p.display_name)} wants to join</div><div class="m">They opened your invite link and signed in as a new member. Only approve people you know.</div><div class="pair"><button class="ghost amb" data-a="decline" data-id="${p.user_id}">Decline</button><button class="btn amb" data-a="approve" data-id="${p.user_id}">Approve</button></div></section>`).join('') : ''}
     ${d.members.length < 2 && !d.pending.length ? `<section class="card warm"><div class="t">Invite your helpers</div><div class="m">Carry Together works once everyone helping is in. Send one link by text.</div><button class="btn amb wide" data-a="invite">Get the invite link</button></section>` : ''}
     ${Push.supported() && !Push.choice() && !Push.blocked() ? `<section class="card"><div class="t">Get notified instead of texted</div><div class="m">Hear about new asks, updates, payments and reminders from ${esc(careFor())}'s circle on this ${NATIVE ? 'phone' : 'device'}. You can turn it off in Settings.</div><div class="pair"><button class="ghost" data-a="pushlater">Not now</button><button class="btn" data-a="pushon">Turn on</button></div></section>` : ''}
@@ -399,7 +400,7 @@ const V = {
     <div class="m" style="margin-top:-6px">${monthName()} · entries can't be edited or deleted, so the record stays trustworthy</div>
     <h2>Log</h2>
     <div class="list">${items.map(e => `<div class="row" style="align-items:flex-start"><div style="width:52px;flex:none;font-size:15px;font-weight:600;color:var(--teal)">${short(e.date)}</div><div class="grow"><div class="t">${esc(e.what)}</div><div class="m">${esc(e.meta)}</div></div></div>`).join('') || '<div class="empty">Nothing logged yet</div>'}</div>
-    <button class="ghost wide" data-a="export">Download ${esc(plain(m))}'s record (spreadsheet)</button>
+    <button class="ghost wide" data-a="export">Download as a spreadsheet</button>
     <div class="m" style="text-align:center">For a personal care agreement, Medicaid paperwork, or a power-of-attorney accounting.</div>`;
   }
 };
@@ -675,6 +676,8 @@ document.addEventListener('click', async e => {
     case 'justdone':
       closeSheet();
       return act(() => b.dataset.kind === 'turn' ? q(sb.rpc('finish_turn', { p_ask: ask.id, p_date: b.dataset.date })) : q(sb.from('asks').update({ done_at: new Date().toISOString() }).eq('id', ask.id)), 'Marked done');
+    case 'circles':
+      return sheet(`${head('Who are you caring for?')}${S.circles.map(c => `<button class="${c.circle_id === S.circleId ? 'btn' : 'ghost'} wide" data-a="switch" data-id="${c.circle_id}">${esc(c.circles?.care_for || 'Circle')}${c.circle_id === S.circleId ? ' (showing now)' : ''}</button>`).join('')}<button class="link" data-a="close" style="align-self:center">Cancel</button>`);
     case 'person': return Sheets.person(b.dataset.id);
     case 'takeone':
     case 'takeall':

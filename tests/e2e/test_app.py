@@ -93,8 +93,8 @@ async def t_caregiver(pw, br):
     check('home balance: Marcus owes Dana', 'Marcus owes you' in home, home)
     # post an ask
     await p.click('a[href="#asks"]'); await p.click('[data-a=plan]'); await p.wait_for_selector('#f-ask')
-    await p.fill('#at', 'Sit with Mom Friday evening'); await p.fill('#ad', day(3)); await p.fill('#ah', '18:00'); await p.click('#f-ask button.btn')
-    check('ask posted toast', 'Ask posted' in await a.toast())
+    await p.fill('#at', 'Sit with Mom Friday evening'); await p.click('[data-day=pick]'); await p.fill('#ad', day(3)); await p.fill('#ah', '18:00'); await p.click('#f-ask button.btn')
+    check('ask posted toast', 'Added' in await a.toast())
     check('share prompt after ask', await p.is_visible('#sheet [data-a=sharelink]'))
     await p.click('#sheet [data-a=close]')
     check('new ask listed', 'Sit with Mom Friday evening' in await a.text())
@@ -198,7 +198,7 @@ async def t_week(pw, br):
     await p.click('#sheet [data-a=takeone]'); check('week: took one', "You're on it" in await m.toast())
     s = await m.db_state(); check('week: Jen keeps the weekly spot', next(x for x in s['asks'] if x['id'] == 'a4')['taken_by'] == 'jen')
     check('week: only that day is Marcus', [t['user_id'] for t in s['turns'] if t['ask_id'] == 'a4' and t['on_date'] == day(1)] == ['marcus'])
-    await p.click('nav a[href="#asks"]'); await p.wait_for_function("document.querySelector('#screen h1')?.innerText === 'Asks'")
+    await p.click('nav a[href="#asks"]'); await p.wait_for_function("document.querySelector('#screen h1')?.innerText === 'To do'")
     t = await m.text(); check('week: a missed week counts against the total', 'done 4 of the last 5' in t, t); await m.close()
     # Dana's visit is today: done logs time on that day and marks it
     d = await App(pw, br, me='dana', db=s).open(); p = d.page
@@ -221,8 +221,13 @@ async def t_week(pw, br):
     await p.click('[data-a=week][data-n="-1"]'); check('week: stopped repeat keeps finished weeks', 'Done by Marcus' in await p.inner_text(item('a3', -3)))
     await p.click('[data-a=week][data-n="1"]')
     check('week: no errors (organizer)', not d.errors, d.errors)
+    # Marking done without logging time
+    n = len((await d.db_state())['entries']); await p.click('.week .head [data-a=plan]'); await p.fill('#at', 'Mail'); await p.select_option('#aw', 'dana'); await p.click('#f-ask button.btn:not([type=button])'); await d.toast()
+    await p.locator('.week .row', has_text='Mail').locator('[data-a=finish]').click(); await p.click('#sheet [data-a=justdone]'); await p.wait_for_timeout(200); s = await d.db_state()
+    check('week: today is the default day, and done works without logging time', len(s['entries']) == n and next(x for x in s['asks'] if x['title'] == 'Mail')['done_at'] and next(x for x in s['asks'] if x['title'] == 'Mail')['on_date'] == day(0))
+    await p.click('.week .head [data-a=plan]'); await p.click('[data-day=""]'); check('week: Any day hides the time', not await p.is_visible('#ah')); await p.keyboard.press('Escape')
     # A time without a day is refused with a message
-    await p.click('.week [data-a=plan]'); await p.fill('#at', 'x'); await p.fill('#ad', ''); await p.fill('#ah', '09:00'); await p.click('#f-ask button.btn:not([type=button])')
+    await p.click('.week .head [data-a=plan]'); await p.fill('#at', 'x'); await p.click('[data-day=pick]'); await p.fill('#ah', '09:00'); await p.fill('#ad', ''); await p.click('#f-ask button.btn:not([type=button])')
     check('week: a time needs a day', 'Pick a day' in await d.toast()); await p.keyboard.press('Escape')
     await d.close()
     # A missed turn asks what happened
@@ -232,18 +237,18 @@ async def t_week(pw, br):
     # Older asks with only typed text still work and can be given a day
     f = family(); f['asks'] = [dict(id='old', circle_id='c1', title='Sunday dinner', when_text='Sundays 5pm', weekly=True, created_by='dana', taken_by='marcus', done_at=None, kept=2, due=2, created_at='2026-12-01T00:00:00Z')]
     d = await App(pw, br, me='dana', db=f).open('#asks'); check('week: older weekly ask keeps its text', 'Sundays 5pm' in await d.text())
-    await d.page.click('[data-a=editask]'); await d.page.fill('#ad', day(1)); await d.page.click('#f-ask button.btn:not([type=button])'); await d.toast()
+    await d.page.click('[data-a=editask]'); await d.page.click(f'[data-day="{day(1)}"]'); await d.page.click('#f-ask button.btn:not([type=button])'); await d.toast()
     o = (await d.db_state())['asks'][0]; check('week: older ask given a day', o['on_date'] == day(1) and o['taken_by'] == 'marcus'); await d.close()
 
 async def t_organizers(pw, br):
     a = await App(pw, br, me='dana', db=family()).open(); p = a.page
-    await p.click('[data-a=settings]')
+    await p.click('[data-a=settings]'); await p.click('#sheet [data-a=person][data-id=dana]')
     check('organizers: only one can\'t step down or leave', await p.locator('#sheet [data-a=askstep], #sheet [data-a=askleave]').count() == 0)
-    await p.click('#sheet [data-a=askorg][data-id=marcus]'); await p.click('#sheet [data-a=setorg]')
+    await p.click('#sheet [data-a=settings]'); await p.click('#sheet [data-a=person][data-id=marcus]'); await p.click('#sheet [data-a=askorg][data-id=marcus]'); await p.click('#sheet [data-a=setorg]')
     check('organizers: Marcus added', 'Marcus is now an organizer' in await a.toast())
-    await p.click('[data-a=settings]'); check('organizers: equals can\'t remove each other', await p.locator('#sheet [data-a=askremove][data-id=marcus]').count() == 0)
-    await p.click('#sheet [data-a=askstep]'); await p.click('#sheet [data-a=setorg]'); await a.toast(); await p.wait_for_timeout(200)
-    await p.click('[data-a=settings]'); check('organizers: stepped down to helper', await p.locator('#sheet [data-a=askorg], #sheet [data-a=split]').count() == 0)
+    await p.click('[data-a=settings]'); await p.click('#sheet [data-a=person][data-id=marcus]'); check('organizers: equals can\'t remove each other', await p.locator('#sheet [data-a=askremove][data-id=marcus]').count() == 0)
+    await p.click('#sheet [data-a=settings]'); await p.click('#sheet [data-a=person][data-id=dana]'); await p.click('#sheet [data-a=askstep]'); await p.click('#sheet [data-a=setorg]'); await a.toast(); await p.wait_for_timeout(200)
+    await p.click('[data-a=settings]'); check('organizers: stepped down to helper', await p.locator('#sheet [data-a=person]').count() == 1)
     check('organizers: no errors', not a.errors, a.errors); await a.close()
 
 async def t_android_extras(pw, br):
@@ -374,8 +379,8 @@ async def t_cost_split(pw, br):
     a = await App(pw, br, me='dana', db=family()).open()
     p = a.page
     await p.click('[data-a=settings]')
-    box = p.locator('#sheet input[data-a=split][data-id=jen]')
-    check('split: caregiver sees a Shares costs box for each person', await p.locator('#sheet input[data-a=split]').count() == 3)
+    check('split: organizer can open each person', await p.locator('#sheet [data-a=person]').count() == 3)
+    await p.click('#sheet [data-a=person][data-id=jen]'); box = p.locator('#sheet input[data-a=split][data-id=jen]')
     await box.click()
     check('split: unticking says Jen is out', 'out of the cost split' in await a.toast())
     st = await a.db_state()
@@ -398,7 +403,7 @@ async def t_cost_split(pw, br):
     await j.page.click('[data-a=cost]')
     check('split: cost sheet tells the helper she is paid back in full', 'pay you back in full' in await j.text('#sheet'))
     await j.page.keyboard.press('Escape')
-    await j.page.evaluate("location.hash='#home'"); await j.page.click('[data-a=settings]')
+    await j.page.evaluate("location.hash='#home'"); await j.page.click('[data-a=settings]'); await j.page.click('#sheet [data-a=person][data-id=jen]')
     check('split: only the caregiver can change the split', await j.page.locator('#sheet input[data-a=split]').count() == 0)
     await j.close()
 
@@ -528,7 +533,7 @@ async def t_former(pw, br):
     # Dana removes Jen. Jen's share of past costs stays in the split (it used to drop out).
     a = await App(pw, br, me='dana', db=family()).open('#home')
     p = a.page
-    await p.click('[data-a=settings]'); await p.click('#sheet [data-a=askremove][data-id=jen]')
+    await p.click('[data-a=settings]'); await p.click('#sheet [data-a=person][data-id=jen]'); await p.click('#sheet [data-a=askremove][data-id=jen]')
     check('former: remove warning says the share stays', 'share of costs so far stays' in await a.text('#sheet'))
     await p.click('#sheet [data-a=remove]')
     check('former: removed', 'Removed' in await a.toast())

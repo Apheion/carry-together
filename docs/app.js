@@ -264,7 +264,7 @@ function viewSignIn(sent) {
     <button class="link" data-a="again">Use a different email</button>` :
     `<form id="f-signin" class="card"><div class="field"><label for="em">Your email</label><input id="em" type="email" autocomplete="email" required placeholder="you@example.com"></div><button class="btn wide" id="sendlink">Email me a sign-in code</button></form>
     ${NATIVE && !invited ? '<button class="link" data-a="pasteinvite">Have an invite link? Paste it</button>' : ''}`}
-    <div class="beta">Beta · FieldVector LLC · Your circle's information is visible only to the people in it.</div>
+    <div class="beta">FieldVector LLC · Your circle's information is visible only to the people in it.</div>
   </div>`);
 }
 

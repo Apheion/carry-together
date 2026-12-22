@@ -1,6 +1,8 @@
 """Patches the freshly generated ios/ project for push notifications (run by .github/workflows/ios.yml).
 1. App.entitlements with aps-environment=production (TestFlight and App Store builds use Apple's production push service).
-2. AppDelegate hooks that pass Apple's device token, or the error, to the Capacitor push plugin."""
+2. iPhone only: the app is laid out for a phone. (iPads can still run it in iPhone mode. iPad support can be added
+   later, but Apple doesn't allow taking it away once released.)
+3. AppDelegate hooks that pass Apple's device token, or the error, to the Capacitor push plugin."""
 import pathlib, re, sys
 
 app = pathlib.Path('ios/App/App')
@@ -13,6 +15,11 @@ app = pathlib.Path('ios/App/App')
 </dict>
 </plist>
 ''')
+
+proj = pathlib.Path('ios/App/App.xcodeproj/project.pbxproj')
+pbx, n = re.subn(r'TARGETED_DEVICE_FAMILY = "?1,2"?;', 'TARGETED_DEVICE_FAMILY = 1;', proj.read_text())
+if not n: sys.exit('project.pbxproj: TARGETED_DEVICE_FAMILY not found')
+proj.write_text(pbx)
 
 d = app / 'AppDelegate.swift'
 src = d.read_text()
@@ -30,4 +37,4 @@ if 'capacitorDidRegisterForRemoteNotifications' not in src:
     if i < 0: sys.exit('AppDelegate.swift: class end not found')
     src = src[:i].rstrip() + '\n' + hooks + '}\n'
     d.write_text(src)
-print('patched: App.entitlements (aps-environment=production), AppDelegate push hooks')
+print('patched: App.entitlements (aps-environment=production), iPhone only, AppDelegate push hooks')

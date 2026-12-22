@@ -28,12 +28,29 @@ for act in acts:
     pkg = re.search(r'^package ([\w.]+);', act.read_text(), re.M).group(1)
     act.write_text(f'''package {pkg};
 
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
 import android.content.res.Configuration;
+import android.os.Build;
+import android.os.Bundle;
 import android.util.Log;
 import androidx.core.view.WindowCompat;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {{
+    // Alerts drop down as a banner, like a text message. Without a high-importance channel Android only
+    // shows a small icon in the status bar. The manifest names this channel as the default for pushes.
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {{
+        super.onCreate(savedInstanceState);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
+            NotificationChannel ch = new NotificationChannel("ct_alerts", "Circle alerts", NotificationManager.IMPORTANCE_HIGH);
+            ch.setDescription("When someone in your circle needs help, posts an update or can't make it");
+            ch.enableVibration(true);
+            getSystemService(NotificationManager.class).createNotificationChannel(ch);
+        }}
+    }}
+
     private void syncNavBar() {{
         boolean night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
         WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView()).setAppearanceLightNavigationBars(!night);
@@ -87,7 +104,8 @@ drawable.mkdir(exist_ok=True)
 """)
 m = manifest.read_text()
 meta = ('<meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@drawable/ic_stat_ct" />\n'
-        '        <meta-data android:name="com.google.firebase.messaging.default_notification_color" android:resource="@color/ct_notify" />\n    ')
+        '        <meta-data android:name="com.google.firebase.messaging.default_notification_color" android:resource="@color/ct_notify" />\n'
+        '        <meta-data android:name="com.google.firebase.messaging.default_notification_channel_id" android:value="ct_alerts" />\n    ')
 if 'default_notification_icon' not in m:
     m = m.replace('</application>', '    ' + meta + '</application>', 1)
     manifest.write_text(m)

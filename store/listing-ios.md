@@ -7,7 +7,7 @@ Keywords: caregiver,caregiving,family,aging,parent,elder,senior,sibling,split,ex
 Support URL: https://apheion.github.io/carry-together/support.html
 Privacy URL: https://apheion.github.io/carry-together/privacy.html
 Copyright: 2026 FieldVector LLC
-Price: Free · United States · manual release
+Price: free download for now (premium features planned, not finalized) · United States · manual release
 Screenshots: store/ios (tests/e2e/store_shots_ios.py)
 
 ## Description
@@ -48,7 +48,7 @@ Carry Together helps a small, invite-only group (a "care circle") share the care
 
 SIGN IN: Tap the email field and enter the demo email. The app then asks for a password for this account only. Everyone else signs in with a 6-digit code sent by email. The demo account opens a sample family (Dana, Marcus and Jen caring for Mom).
 
-PAYMENTS: The app never moves money. "Pay" opens Venmo, PayPal or Cash App with an amount filled in, so one person can repay another for a real-world purchase such as groceries. Nothing digital is sold in the app.
+PAYMENTS: The app never moves money. "Pay" opens Venmo, PayPal or Cash App with an amount filled in, so one person can repay another for a real-world purchase such as groceries. This version has no in-app purchases or subscriptions.
 
 HEALTH: The app gives no medical advice, diagnosis or measurements and doesn't use HealthKit.
 

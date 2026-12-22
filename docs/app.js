@@ -408,6 +408,14 @@ const V = {
 // When an ask happens, in words. Older asks have only typed text.
 const whenOf = a => a.on_date ? whenText(a.on_date, a.at_time, a.weekly) : a.when_text;
 const dayChoice = (day, a) => !day ? (a?.weekly ? 'pick' : '') : day === todayISO() || day === addDays(todayISO(), 1) ? day : 'pick';
+// A plain list instead of the phone's time picker, where AM and PM are easy to mix up. Starts at 6 in the morning,
+// every half hour; overnight times come last. A time saved earlier that isn't on the list stays available.
+const timeOptions = now => {
+  const list = Array.from({ length: 48 }, (_, i) => (i + 12) % 48).map(i => `${pad(i >> 1)}:${i % 2 ? '30' : '00'}`);
+  if (now && !list.includes(now)) list.unshift(now);
+  const words = t => t === '12:00' ? '12:00 noon' : t === '00:00' ? '12:00 midnight' : clockTime(t) + (t < '06:00' ? ' (overnight)' : t < '12:00' ? ' (morning)' : t < '17:00' ? ' (afternoon)' : ' (evening)');
+  return `<option value="">No set time</option>` + list.map(t => `<option value="${t}"${t === now ? ' selected' : ''}>${words(t)}</option>`).join('');
+};
 const canEdit = a => a.created_by === S.uid || isOrganizer();
 const byDay = list => list.slice().sort((a, b) => ((a.on_date || '9') + (a.at_time || '99')).localeCompare((b.on_date || '9') + (b.at_time || '99')));
 const weekStart = () => addDays(todayISO(), S.week * 7);
@@ -512,7 +520,7 @@ const Sheets = {
       ${field('at', 'What', `required maxlength="120" value="${esc(a?.title || '')}" placeholder="e.g. Take ${esc(careFor())} to the store"`)}
       <div class="field"><label>Which day?</label><div class="chips" role="group" aria-label="Which day">${[[todayISO(), 'Today'], [addDays(todayISO(), 1), 'Tomorrow'], ['pick', 'Pick a day'], ['', 'Any day']].map(([v, l]) => `<button type="button" data-day="${v}" aria-pressed="${v === dayChoice(day, a)}">${l}</button>`).join('')}</div>
         <input id="ad" type="date" aria-label="Day" value="${day}"${a ? '' : ` min="${todayISO()}"`}${dayChoice(day, a) === 'pick' ? '' : ' hidden'}></div>
-      <div id="timebox"${day ? '' : ' hidden'}>${field('ah', 'What time? (you can skip this)', `type="time" value="${a?.at_time || ''}"`)}</div>
+      <div id="timebox"${day ? '' : ' hidden'}><div class="field"><label for="ah">What time?</label><select id="ah">${timeOptions(a?.at_time)}</select></div></div>
       ${a && !a.on_date && a.when_text ? `<div class="m">It says “${esc(a.when_text)}” now.</div>` : ''}
       <div class="seg" role="group" aria-label="How often"><button type="button" data-weekly="0" aria-pressed="${!S.weekly}">Just once</button><button type="button" data-weekly="1" aria-pressed="${S.weekly}">Every week</button></div>
       <div class="field"><label for="aw">Who's doing it</label><select id="aw"><option value="">Nobody yet, ask the circle</option>${[me(), ...others()].map(m => `<option value="${m.user_id}"${m.user_id === who ? ' selected' : ''}>${m.user_id === S.uid ? 'Me' : esc(m.display_name)}</option>`).join('')}</select></div>

@@ -93,7 +93,7 @@ async def t_caregiver(pw, br):
     check('home balance: Marcus owes Dana', 'Marcus owes you' in home, home)
     # post an ask
     await p.click('a[href="#asks"]'); await p.click('[data-a=plan]'); await p.wait_for_selector('#f-ask')
-    await p.fill('#at', 'Sit with Mom Friday evening'); await p.click('[data-day=pick]'); await p.fill('#ad', day(3)); await p.fill('#ah', '18:00'); await p.click('#f-ask button.btn')
+    await p.fill('#at', 'Sit with Mom Friday evening'); await p.click('[data-day=pick]'); await p.fill('#ad', day(3)); await p.select_option('#ah', '18:00'); await p.click('#f-ask button.btn')
     check('ask posted toast', 'Added' in await a.toast())
     check('share prompt after ask', await p.is_visible('#sheet [data-a=sharelink]'))
     await p.click('#sheet [data-a=close]')
@@ -226,14 +226,20 @@ async def t_week(pw, br):
     await p.locator('.week .row', has_text='Mail').locator('[data-a=finish]').click(); await p.click('#sheet [data-a=justdone]'); await p.wait_for_timeout(200); s = await d.db_state()
     check('week: today is the default day, and done works without logging time', len(s['entries']) == n and next(x for x in s['asks'] if x['title'] == 'Mail')['done_at'] and next(x for x in s['asks'] if x['title'] == 'Mail')['on_date'] == day(0))
     await p.click('.week .head [data-a=plan]'); await p.click('[data-day=""]'); check('week: Any day hides the time', not await p.is_visible('#ah')); await p.keyboard.press('Escape')
+    await p.click('.week .head [data-a=plan]'); o = await p.locator('#ah option').all_inner_texts()
+    check('week: times are a plain list, morning first, in words', o[:2] == ['No set time', '6:00 am (morning)'] and '3:00 pm (afternoon)' in o and len(o) == 49, o[:4]); await p.keyboard.press('Escape')
     # A time without a day is refused with a message
-    await p.click('.week .head [data-a=plan]'); await p.fill('#at', 'x'); await p.click('[data-day=pick]'); await p.fill('#ah', '09:00'); await p.fill('#ad', ''); await p.click('#f-ask button.btn:not([type=button])')
+    await p.click('.week .head [data-a=plan]'); await p.fill('#at', 'x'); await p.click('[data-day=pick]'); await p.select_option('#ah', '09:00'); await p.fill('#ad', ''); await p.click('#f-ask button.btn:not([type=button])')
     check('week: a time needs a day', 'Pick a day' in await d.toast()); await p.keyboard.press('Escape')
     await d.close()
     # A missed turn asks what happened
     f = family(); f['turns'] = [x for x in f['turns'] if not (x['ask_id'] == 'a6' and x['on_date'] == day(-7))]
     d = await App(pw, br, me='dana', db=f).open(); check('week: asks about an unmarked turn', 'Did these happen?' in await d.text())
     await d.page.click('.warm [data-a=drop]'); await d.toast(); check('week: "No" clears it without texting anyone', 'Did these happen?' not in await d.text() and not await d.page.is_visible('#sheet')); await d.close()
+    # An odd time saved earlier survives a change to something else
+    f = family(); f['asks'][0]['at_time'] = '02:56'; d = await App(pw, br, me='dana', db=f).open(); await d.page.click('.week .turnb[data-id=a1]'); await d.page.click('#sheet [data-a=editask]')
+    await d.page.fill('#at', 'Cardiology'); await d.page.click('#f-ask button.btn:not([type=button])'); await d.toast()
+    check('week: an odd saved time is kept', next(x for x in (await d.db_state())['asks'] if x['id'] == 'a1')['at_time'] == '02:56'); await d.close()
     # Older asks with only typed text still work and can be given a day
     f = family(); f['asks'] = [dict(id='old', circle_id='c1', title='Sunday dinner', when_text='Sundays 5pm', weekly=True, created_by='dana', taken_by='marcus', done_at=None, kept=2, due=2, created_at='2026-12-01T00:00:00Z')]
     d = await App(pw, br, me='dana', db=f).open('#asks'); check('week: older weekly ask keeps its text', 'Sundays 5pm' in await d.text())

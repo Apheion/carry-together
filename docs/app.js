@@ -433,7 +433,7 @@ function weekCard() {
     const time = o.ask.at_time ? clockTime(o.ask.at_time) + ' · ' : '', mineDue = o.who === S.uid && !o.done && o.date <= today;
     const status = o.done ? `Done${o.who ? ' by ' + esc(o.who === S.uid ? 'you' : plain(o.who)) : ''} ✓` : o.who ? esc(nm(o.who)) : '<b class="need">Needs someone</b>';
     return `<div class="row"><button class="turnb" data-a="turn" data-id="${o.ask.id}" data-date="${o.date}"><span class="t">${esc(o.ask.title)}</span><span class="m">${time}${status}</span></button>${
-      !o.who && !o.done && o.date >= today ? `<button class="ghost amb" data-a="${o.ask.weekly ? 'turn' : 'take'}" data-id="${o.ask.id}" data-date="${o.date}">I'll do it</button>` : mineDue ? `<button class="ghost" data-a="${o.ask.weekly ? 'turndone' : 'finish'}" data-id="${o.ask.id}" data-date="${o.date}">Done</button>` : ''}</div>`;
+      !o.who && !o.done && o.date >= today ? `<button class="ghost amb" data-a="${o.ask.weekly ? 'turn' : 'take'}" data-id="${o.ask.id}" data-date="${o.date}">I'll do it</button>` : mineDue ? `<button class="ghost" data-a="${o.ask.weekly ? 'turndone' : 'finish'}" data-id="${o.ask.id}" data-date="${o.date}">Done</button>` : `<button class="more" data-a="turn" data-id="${o.ask.id}" data-date="${o.date}" aria-label="Details of ${esc(o.ask.title)}">Details</button>`}</div>`;
   };
   return `<section class="card week"><div class="head"><h2>Who's doing what</h2><button class="btn" data-a="plan">Add</button></div>
     <div class="m" style="padding-bottom:8px">${S.week === 0 ? 'Today and the next 6 days' : `${shortDate(from)} to ${shortDate(addDays(from, 6))}`}</div>
@@ -522,7 +522,7 @@ const Sheets = {
       ${field('at', 'What', `required maxlength="120" value="${esc(a?.title || '')}" placeholder="e.g. Take ${esc(careFor())} to the store"`)}
       <div class="field"><label>Which day?</label><div class="chips" role="group" aria-label="Which day">${[[todayISO(), 'Today'], [addDays(todayISO(), 1), 'Tomorrow'], ['pick', 'Pick a day'], ['', 'Any day']].map(([v, l]) => `<button type="button" data-day="${v}" aria-pressed="${v === dayChoice(day, a)}">${l}</button>`).join('')}</div>
         <input id="ad" type="date" aria-label="Day" value="${day}"${a ? '' : ` min="${todayISO()}"`}${dayChoice(day, a) === 'pick' ? '' : ' hidden'}></div>
-      <div id="timebox"${day ? '' : ' hidden'}><div class="field"><label for="ah">What time?</label><select id="ah">${timeOptions(a?.at_time)}</select></div></div>
+      <div id="timebox"${day || dayChoice(day, a) === 'pick' ? '' : ' hidden'}><div class="field"><label for="ah">What time?</label><select id="ah">${timeOptions(a?.at_time)}</select></div></div>
       ${a && !a.on_date && a.when_text ? `<div class="m">It says “${esc(a.when_text)}” now.</div>` : ''}
       <div class="seg" role="group" aria-label="How often"><button type="button" data-weekly="0" aria-pressed="${!S.weekly}">Just once</button><button type="button" data-weekly="1" aria-pressed="${S.weekly}">Every week</button></div>
       <div class="field"><label for="aw">Who's doing it</label><select id="aw"><option value="">Nobody yet, ask the circle</option>${[me(), ...others()].map(m => `<option value="${m.user_id}"${m.user_id === who ? ' selected' : ''}>${m.user_id === S.uid ? 'Me' : esc(m.display_name)}</option>`).join('')}</select></div>
@@ -538,13 +538,13 @@ const Sheets = {
       free && wk && !a.taken_by && `<button class="ghost wide" data-a="takeall" ${d}>I'll do it every ${day}</button>`,
       free && !wk && `<button class="btn wide" data-a="take" ${d}>I'll do it</button>`,
       mine && !done && (!date || date <= today) && `<button class="btn wide" data-a="${wk ? 'turndone' : a.weekly ? 'kept' : 'finish'}" ${d}>Done</button>`,
-      person && !done && (mine || isOrganizer()) && (wk || !a.weekly) && `<button class="ghost wide" data-a="${wk ? 'drop' : 'droponce'}" ${d}>${mine ? "I can't make it" : esc(plain(person)) + " can't make it"}</button>`,
-      wk && a.taken_by === S.uid && `<button class="link" data-a="dropall" ${d} style="align-self:center">Stop doing this every week</button>`
+      person && !done && (mine || isOrganizer()) && (wk || !a.weekly) && `<button class="ghost wide" data-a="${wk ? 'drop' : 'droponce'}" ${d}>${(mine ? "I can't make it" : esc(plain(person)) + " can't make it") + (date ? ` on ${dayName(date)}, ${shortDate(date)}` : '')}</button>`,
+      wk && a.taken_by === S.uid && `<button class="link" data-a="dropall" ${d} style="align-self:center">I can't do ${day}s any more</button>`
     ].filter(Boolean).join('');
     const when = !date ? whenOf(a) || 'Any time' : `${day}, ${shortDate(date)}${a.at_time ? ', ' + clockTime(a.at_time) : ''}${wk ? ' · every week' : ''}`;
     sheet(`${head(esc(a.title))}<div class="grow"><div class="t">${done ? `Done${person ? ' by ' + esc(mine ? 'you' : plain(person)) : ''}` : person ? (mine ? "You're doing this" : `${esc(plain(person))} is doing this`) : 'Nobody has this yet'}</div><div class="m">${esc(when)}</div><div class="m">Added by ${esc(a.created_by === S.uid ? 'you' : plain(a.created_by))}</div></div>
       ${acts}
-      ${canEdit(a) && !a.done_at && !a.ended_at ? `<div class="pair"><button class="link" style="justify-content:center" data-a="editask" ${d}>Change</button><button class="link" style="justify-content:center;color:var(--amber)" data-a="askend" ${d}>${a.weekly ? 'Stop repeating' : 'Remove'}</button></div>` : ''}
+      ${canEdit(a) && !a.done_at && !a.ended_at ? `<div class="pair"><button class="link" style="justify-content:center" data-a="editask" ${d}>Change</button><button class="link" style="justify-content:center;color:var(--amber)" data-a="askend" ${d}>Remove for everyone</button></div>` : ''}
       <button class="ghost wide" style="border-color:var(--line);color:var(--ink)" data-a="close">Close</button>`);
   },
   cost() {
@@ -699,10 +699,10 @@ document.addEventListener('click', async e => {
       return;
     }
     case 'askend':
-      return sheet(`<h2 id="sheet-title">${ask.weekly ? 'Stop repeating' : 'Remove'} “${esc(ask.title)}”?</h2><p style="margin:0" class="m">${ask.weekly ? 'It comes off the week from today on. Weeks already done stay.' : 'It comes off the week for everyone.'}</p><div class="pair"><button class="ghost" data-a="close">Cancel</button><button class="btn amb" data-a="endask" data-id="${ask.id}">${ask.weekly ? 'Stop repeating' : 'Remove'}</button></div>`);
+      return sheet(`<h2 id="sheet-title">Remove “${esc(ask.title)}”${ask.weekly ? ' every week' : ''}?</h2><p style="margin:0" class="m">${ask.weekly ? 'It comes off the week from today on. Weeks already done stay.' : 'It comes off the week for everyone.'}</p><div class="pair"><button class="ghost" data-a="close">Cancel</button><button class="btn amb" data-a="endask" data-id="${ask.id}">Remove</button></div>`);
     case 'endask':
       closeSheet();
-      return act(() => q(sb.from('asks').update({ ended_at: new Date().toISOString() }).eq('id', ask.id)), ask.weekly ? 'It no longer repeats' : 'Removed');
+      return act(() => q(sb.from('asks').update({ ended_at: new Date().toISOString() }).eq('id', ask.id)), 'Removed');
     case 'askorg':
       return sheet(`<h2 id="sheet-title">Make ${esc(plain(b.dataset.id))} an organizer?</h2><p style="margin:0" class="m">You'll be equals. Organizers approve and remove helpers, and choose who shares costs. You can't undo this: only ${esc(plain(b.dataset.id))} can step down later.</p><div class="pair"><button class="ghost" data-a="settings">Cancel</button><button class="btn" data-a="setorg" data-id="${b.dataset.id}" data-on="1">Make organizer</button></div>`);
     case 'askstep':

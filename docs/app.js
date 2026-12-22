@@ -104,6 +104,7 @@ function fail(e) { console.error(e); toast(e?.message?.includes('Failed to fetch
 
 // Share text with the circle: native share sheet on phones, else a text message, else copy.
 function offerShare(title, text, note = 'Anyone with notifications turned on will see it. Want to text everyone too?') {
+  $('#toast').classList.remove('on');   // it would cover this question
   sheet(`${'<h2 id="sheet-title">'+title+'</h2>'}<p class="m" style="margin:0">${note}</p>
     <div class="pair"><button class="ghost" data-a="close">Skip</button><button class="btn" data-a="sharelink" data-text="${esc(text)}">Text my circle</button></div>`);
 }
@@ -870,7 +871,7 @@ document.addEventListener('submit', async e => {
       await q(sb.from('asks').insert({ circle_id: S.circleId, created_by: S.uid, ...row }));
       closeSheet(); await loadData(); render();
       toast(taker ? 'Added to the week' : 'Added. Your circle can see it needs someone.');
-      if (!taker && others().length) offerShare('Added', `Can someone help with ${careFor()}? ${title}${when ? ' (' + when + ')' : ''}. Claim it in Carry Together: ${appUrl()}#home`);
+      if (!taker && others().length) offerShare('Added to the week', `Can someone help with ${careFor()}? ${title}${when ? ' (' + when + ')' : ''}. Claim it in Carry Together: ${appUrl()}#home`);
       return;
     }
     if (f.id === 'f-log') {

@@ -94,7 +94,8 @@ async def t_caregiver(pw, br):
     # post an ask
     await p.click('a[href="#asks"]'); await p.click('[data-a=plan]'); await p.wait_for_selector('#f-ask')
     await p.fill('#at', 'Sit with Mom Friday evening'); await p.click('[data-day=pick]'); await p.fill('#ad', day(3)); await p.select_option('#ah', '18:00'); await p.click('#f-ask button.btn')
-    check('ask posted toast', 'Added' in await a.toast())
+    await p.wait_for_selector('#sheet [data-a=sharelink]')
+    check('ask posted: says so, and no message covers the question', 'Added to the week' in await a.text('#sheet') and await p.locator('#toast.on').count() == 0)
     check('share prompt after ask', await p.is_visible('#sheet [data-a=sharelink]'))
     await p.click('#sheet [data-a=close]')
     check('new ask listed', 'Sit with Mom Friday evening' in await a.text())

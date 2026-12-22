@@ -1,7 +1,7 @@
 {
   "name": "Carry Together",
   "short_name": "Carry Together",
-  "description": "Share the care of a parent with your siblings.",
+  "description": "Share the care of someone you love with the people helping.",
   "start_url": "./#home",
   "scope": "./",
   "display": "standalone",

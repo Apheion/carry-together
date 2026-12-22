@@ -2,7 +2,7 @@
 // window.__FAKE = { me, db } is set by the test before the app loads. Tables are arrays of rows.
 const F = window.__FAKE || { me: null, db: {} };
 const db = F.db;
-for (const t of ['circles', 'members', 'invites', 'asks', 'costs', 'entries', 'updates', 'update_reads', 'payments', 'nudges', 'meds', 'doses', 'push_subs']) db[t] ||= [];
+for (const t of ['circles', 'members', 'invites', 'asks', 'costs', 'entries', 'updates', 'update_reads', 'payments', 'nudges', 'meds', 'doses', 'push_subs', 'turns']) db[t] ||= [];
 let n = 1000; const uid = () => 'id' + (++n);
 const now = () => new Date().toISOString();
 window.__calls = [];
@@ -21,6 +21,7 @@ function builder(table) {
     neq(k, v) { filters.push(r => r[k] !== v); return b; },
     is(k, v) { filters.push(r => (r[k] ?? null) === v); return b; },
     in(k, vs) { filters.push(r => vs.includes(r[k])); return b; },
+    gte(k, v) { filters.push(r => r[k] >= v); return b; },
     order(k, o = {}) { orders.push([k, o.ascending !== false]); return b; },
     limit(x) { lim = x; return b; },
     single() { single = true; return b; },
@@ -61,14 +62,51 @@ function builder(table) {
   return b;
 }
 
+// mirrors migration 0009
+const day = (iso, n = 0) => Math.round(Date.parse(iso + 'T12:00:00Z') / 864e5) + n;
+function weeklyAsk(id, date) {
+  const a = db.asks.find(x => x.id === id);
+  if (!a || !a.weekly || !a.on_date || date < a.on_date || (day(date) - day(a.on_date)) % 7) throw { message: 'That ask has moved. Check the week again.' };
+  if (a.ended_at) throw { message: 'That ask was removed' };
+  const t = db.turns.find(x => x.ask_id === id && x.on_date === date);
+  return { a, t, holder: t ? t.user_id : (!a.taken_from || date >= a.taken_from ? a.taken_by : null) ?? null };
+}
+const putTurn = (a, date, v) => { const t = db.turns.find(x => x.ask_id === a.id && x.on_date === date); if (t) Object.assign(t, v); else db.turns.push({ id: uid(), circle_id: a.circle_id, ask_id: a.id, on_date: date, done_at: null, ...v }); };
+const myRole = c => db.members.find(x => x.circle_id === c && x.user_id === session.user.id && x.status === 'active')?.role;
 const rpcs = {
+  take_turn({ p_ask, p_date, p_every }) {
+    const { a, t, holder } = weeklyAsk(p_ask, p_date), me = session.user.id;
+    if (t?.done_at || (holder && holder !== me)) throw { message: 'Someone already took that one' };
+    if (!p_every) return putTurn(a, p_date, { user_id: me });
+    if (a.taken_by && a.taken_by !== me) throw { message: 'Someone already does this every week' };
+    Object.assign(a, { taken_by: me, taken_from: p_date });
+    db.turns = db.turns.filter(x => !(x.ask_id === p_ask && x.on_date >= p_date && !x.user_id && !x.done_at));
+  },
+  release_turn({ p_ask, p_date, p_every }) {
+    const { a, holder } = weeklyAsk(p_ask, p_date), h = p_every ? a.taken_by : holder;
+    if (!h) throw { message: 'Nobody has that one' };
+    if (h !== session.user.id && myRole(a.circle_id) !== 'caregiver') throw { message: 'Only the person doing it or an organizer can change that' };
+    if (p_every) { Object.assign(a, { taken_by: null, taken_from: null }); db.turns = db.turns.filter(x => !(x.ask_id === p_ask && x.on_date >= p_date && x.user_id === h && !x.done_at)); }
+    else putTurn(a, p_date, { user_id: null });
+  },
+  finish_turn({ p_ask, p_date }) {
+    const { a, holder } = weeklyAsk(p_ask, p_date);
+    if (holder !== session.user.id) throw { message: 'That is not your turn' };
+    putTurn(a, p_date, { user_id: holder, done_at: now() });
+  },
+  set_organizer({ p_circle, p_user, p_on }) {
+    if (myRole(p_circle) !== 'caregiver') throw { message: 'Only an organizer can do that' };
+    if (!p_on && p_user !== session.user.id) throw { message: 'Organizers can only step down themselves' };
+    if (!p_on && db.members.filter(x => x.circle_id === p_circle && x.role === 'caregiver' && x.status === 'active').length < 2) throw { message: 'The circle needs an organizer. Make someone else an organizer first.' };
+    db.members.find(x => x.circle_id === p_circle && x.user_id === p_user).role = p_on ? 'caregiver' : 'sibling';
+  },
   create_circle({ p_care_for, p_name }) { const c = { id: uid(), care_for: p_care_for }; db.circles.push(c); db.members.push({ circle_id: c.id, user_id: session.user.id, display_name: p_name, role: 'caregiver', status: 'active', joined_at: now(), pay_handles: {} }); return c.id; },
   accept_invite({ p_token, p_name }) { const i = db.invites.find(x => x.token === p_token); if (!i) throw { message: 'That invite link is no longer valid' }; db.members.push({ circle_id: i.circle_id, user_id: session.user.id, display_name: p_name, role: 'sibling', status: 'pending', joined_at: now(), pay_handles: {} }); return i.circle_id; },
   decide_member({ p_circle, p_user, p_approve }) { const m = db.members.find(x => x.circle_id === p_circle && x.user_id === p_user); m.status = p_approve ? 'active' : 'removed'; },
   save_push_sub({ p_kind, p_token }) { const i = db.push_subs.findIndex(x => x.token === p_token); if (i >= 0) db.push_subs.splice(i, 1); db.push_subs.push({ id: uid(), user_id: session.user.id, kind: p_kind, token: p_token }); },
   set_shares_costs({ p_circle, p_user, p_shares }) {
     const me = db.members.find(x => x.circle_id === p_circle && x.user_id === session.user.id);
-    if (me?.role !== 'caregiver') throw { message: 'Only the caregiver can change who shares costs' };
+    if (me?.role !== 'caregiver') throw { message: 'Only an organizer can change who shares costs' };
     db.members.find(x => x.circle_id === p_circle && x.user_id === p_user).shares_costs = p_shares;
   },
   remove_member({ p_circle, p_user }) { Object.assign(db.members.find(x => x.circle_id === p_circle && x.user_id === p_user), { status: 'removed', left_at: now() }); },

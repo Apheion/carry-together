@@ -42,6 +42,9 @@ async function compose(table: string, event: string, id: string | null, circle: 
 
   if (table === 'asks' && event === 'insert') {
     const a = await get('asks'); if (!a) return { key: '', msg: null };
+    if (a.taken_by)   // added to the week with someone already on it
+      return { key: `asks:${id}`, msg: { to: everyoneBut(a.created_by), tab: 'home',
+        title: `New on ${C.careFor}'s week`, body: `${C.name(a.taken_by)}: ${clip(a.title, 120)}` + (a.when_text ? ` (${a.when_text})` : '') } };
     return { key: `asks:${id}`, msg: { to: everyoneBut(a.created_by), tab: 'asks',
       title: `${C.careFor}: ${C.name(a.created_by)} needs help`, body: clip(a.title, 120) + (a.when_text ? ` (${a.when_text})` : '') } };
   }

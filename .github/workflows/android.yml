@@ -24,7 +24,7 @@ jobs:
         with:
           node-version: 22
       - name: Money math tests
-        run: node tests/ledger.test.mjs
+        run: node tests/ledger.test.mjs && node tests/week.test.mjs
       - name: App tests (headless Chrome, fake backend)
         run: |
           pip install --quiet playwright

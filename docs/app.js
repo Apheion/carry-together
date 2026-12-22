@@ -1,6 +1,7 @@
 import { createClient } from './vendor/supabase.js';
 import { SUPABASE_URL, SUPABASE_KEY, VAPID_PUBLIC_KEY, MEDS_FOR_EVERYONE } from './config.js';
 import { balances, sharers, hoursByMember, csv, payLink } from './ledger.js';
+import { addDays, days, occurrence, unmarked, kept, nextDate, whenText, dayName, shortDate, clockTime } from './week.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'implicit' }
@@ -62,20 +63,20 @@ function closeSheet() { $('#scrim').classList.remove('on'); Draft.clear(); }
 // light/dark mode changes. That refresh starts a new web view (sessionStorage is empty, the page opens at
 // the start URL), so the draft and the open tab go in localStorage and only count for 30 minutes.
 // Cleared on Cancel, tap-outside, Back or save.
-const DRAFT_FORMS = { 'f-log': f => Sheets.log('', f.dataset.ask, f.dataset.kind), 'f-cost': () => Sheets.cost(), 'f-upd': () => Sheets.update() };
+const DRAFT_FORMS = { 'f-log': f => Sheets.log('', f.dataset.ask, f.dataset.kind, f.dataset.date || ''), 'f-cost': () => Sheets.cost(), 'f-upd': () => Sheets.update() };
 const Draft = {
   key: 'ct-draft',
   save() {
     const f = $('#scrim.on #sheet form'); if (!f || !DRAFT_FORMS[f.id]) return;
     const vals = {}; f.querySelectorAll('input[id], textarea[id]').forEach(el => { vals[el.id] = el.value; });
-    store.set(this.key, JSON.stringify({ form: f.id, ask: f.dataset.ask || '', kind: f.dataset.kind || '', circle: S.circleId, uid: S.uid, tab: route(), at: Date.now(), vals }));
+    store.set(this.key, JSON.stringify({ form: f.id, ask: f.dataset.ask || '', kind: f.dataset.kind || '', date: f.dataset.date || '', circle: S.circleId, uid: S.uid, tab: route(), at: Date.now(), vals }));
   },
   clear() { store.set(this.key, null); },
   restore() {
     let d; try { d = JSON.parse(store.get(this.key) || 'null'); } catch {}
     if (!d || !DRAFT_FORMS[d.form] || d.circle !== S.circleId || d.uid !== S.uid || Date.now() - d.at > 30 * 60e3) return this.clear();
     if (d.tab && route() !== d.tab) { history.replaceState(null, '', '#' + d.tab); render(); }
-    DRAFT_FORMS[d.form]({ dataset: { ask: d.ask, kind: d.kind } });
+    DRAFT_FORMS[d.form]({ dataset: { ask: d.ask, kind: d.kind, date: d.date } });
     for (const [id, v] of Object.entries(d.vals)) { const el = document.getElementById(id); if (el) el.value = v; }
   },
 };
@@ -100,9 +101,9 @@ function fitKeyboard() {
 if (VV) { VV.addEventListener('resize', fitKeyboard); VV.addEventListener('scroll', fitKeyboard); window.addEventListener('scroll', fitKeyboard); document.addEventListener('focusin', () => requestAnimationFrame(fitKeyboard)); }
 function fail(e) { console.error(e); toast(e?.message?.includes('Failed to fetch') ? 'No connection. Try again in a moment.' : (e?.message || 'Something went wrong')); }
 
-// Share text with siblings: native share sheet on phones, else a text message, else copy.
-function offerShare(title, text) {
-  sheet(`${'<h2 id="sheet-title">'+title+'</h2>'}<p class="m" style="margin:0">Anyone with notifications turned on will see it. Want to text everyone too?</p>
+// Share text with the circle: native share sheet on phones, else a text message, else copy.
+function offerShare(title, text, note = 'Anyone with notifications turned on will see it. Want to text everyone too?') {
+  sheet(`${'<h2 id="sheet-title">'+title+'</h2>'}<p class="m" style="margin:0">${note}</p>
     <div class="pair"><button class="ghost" data-a="close">Skip</button><button class="btn" data-a="sharelink" data-text="${esc(text)}">Text my circle</button></div>`);
 }
 async function shareText(text) {
@@ -174,8 +175,8 @@ if (NATIVE && Push.supported()) {
 }
 
 /* ---------- state ---------- */
-const S = { session: null, uid: null, circles: [], circleId: null, d: null, recSel: null, weekly: false };
-// Links sent to siblings always point at the public web app, which works with or without the Android app.
+const S = { session: null, uid: null, circles: [], circleId: null, d: null, recSel: null, weekly: false, week: 0 };
+// Invite links always point at the public web app, which works with or without the Android app.
 const appUrl = () => NATIVE ? PUBLIC_URL : location.origin + location.pathname;
 
 const inviteToken = v => { v = String(v || '').trim(); const m = v.match(/[?&]invite=([^&#\s]+)/); return m ? decodeURIComponent(m[1]) : (/^[\w-]{8,}$/.test(v) ? v : null); };
@@ -192,7 +193,7 @@ async function loadCircles() {
 
 async function loadData() {
   const c = S.circleId;
-  const [members, asks, costs, entries, updates, payments, nudges, meds, doses] = await Promise.all([
+  const [members, asks, costs, entries, updates, payments, nudges, meds, doses, turns] = await Promise.all([
     q(sb.from('members').select('*').eq('circle_id', c).order('joined_at')),
     q(sb.from('asks').select('*').eq('circle_id', c).order('created_at', { ascending: false })),
     q(sb.from('costs').select('*').eq('circle_id', c).order('spent_on', { ascending: false })),
@@ -201,17 +202,19 @@ async function loadData() {
     q(sb.from('payments').select('*').eq('circle_id', c).order('created_at', { ascending: false })),
     q(sb.from('nudges').select('*').eq('circle_id', c).order('sent_at', { ascending: false })),
     q(sb.from('meds').select('*').eq('circle_id', c).order('created_at')),
-    q(sb.from('doses').select('*').eq('circle_id', c).order('given_at', { ascending: false }))
+    q(sb.from('doses').select('*').eq('circle_id', c).order('given_at', { ascending: false })),
+    q(sb.from('turns').select('*').eq('circle_id', c).gte('on_date', addDays(todayISO(), -70)).order('on_date', { ascending: false }))
   ]);
   const ids = updates.map(u => u.id);
   const reads = ids.length ? await q(sb.from('update_reads').select('*').in('update_id', ids)) : [];
   const all = await q(sb.from('members').select('user_id, display_name, status').eq('circle_id', c));
-  S.d = { members: members.filter(m => m.status === 'active'), pending: members.filter(m => m.status === 'pending'), former: members.filter(m => m.status === 'removed' && m.left_at), all, asks, costs, entries, updates, payments, nudges, reads, meds, doses };
+  S.d = { members: members.filter(m => m.status === 'active'), pending: members.filter(m => m.status === 'pending'), former: members.filter(m => m.status === 'removed' && m.left_at), all, asks: asks.filter(a => !a.ended_at || a.weekly), costs, entries, updates, payments, nudges, reads, meds, doses, turns };
   if (!S.recSel || !S.d.members.concat(S.d.former).some(m => m.user_id === S.recSel)) S.recSel = S.uid;
 }
 
 const me = () => S.d.members.find(m => m.user_id === S.uid);
-const isCaregiver = () => me()?.role === 'caregiver';
+// Organizers approve and remove people. The database still calls the role 'caregiver' so older app versions keep working.
+const isOrganizer = () => me()?.role === 'caregiver';
 const nm = id => id === S.uid ? 'You' : plain(id);
 const plain = id => S.d.all.find(m => m.user_id === id)?.display_name || 'Someone';
 const careFor = () => S.circles.find(c => c.circle_id === S.circleId)?.circles?.care_for || 'Mom';
@@ -223,7 +226,7 @@ const who = id => plain(id) + (isFormer(id) && plain(id) !== 'Former member' ? '
 const inSplit = id => S.d.members.find(m => m.user_id === id)?.shares_costs !== false;
 // Medications shows only where it's switched on for everyone or the circle already tracks one (config.js)
 const medsOn = () => MEDS_FOR_EVERYONE || S.d.meds.length > 0;
-const canStop = med => med.created_by === S.uid || isCaregiver();
+const canStop = med => med.created_by === S.uid || isOrganizer();
 const medLabel = med => med.name + (med.dose ? ' · ' + med.dose : '');
 
 /* ---------- boot ---------- */
@@ -279,14 +282,14 @@ function viewJoin(token) {
 function viewWaiting() {
   const w = S.waiting[0];
   bare(`<div class="center"><div class="brand">Almost in</div>
-    <div class="card done"><div class="t">Waiting for approval</div><div class="m">You asked to join ${esc(w.circles?.care_for || 'the')}'s circle as ${esc(w.display_name)}. The caregiver who invited you needs to approve you in Carry Together. Nothing is shared with you until then.</div></div>
+    <div class="card done"><div class="t">Waiting for approval</div><div class="m">You asked to join ${esc(w.circles?.care_for || 'the')}'s circle as ${esc(w.display_name)}. An organizer needs to approve you in Carry Together. Nothing is shared with you until then.</div></div>
     <button class="btn wide" data-a="reload">Check again</button>
     <button class="link" data-a="signout">Sign out</button></div>`);
 }
 
 function viewStart() {
   bare(`<div class="center"><div class="brand">Start a care circle</div>
-    <p style="margin:0" class="m">You'll be the caregiver. Next, you'll get one link to text to family, friends, a babysitter or anyone helping.</p>
+    <p style="margin:0" class="m">You'll be the organizer. Next, you'll get one link to text to family, friends, a babysitter or anyone helping.</p>
     <form id="f-start" class="card">
       <div class="field"><label for="sn">Your first name</label><input id="sn" required maxlength="40" autocomplete="given-name"></div>
       <div class="field"><label for="sc">Who are you caring for?</label><input id="sc" required maxlength="60" placeholder="Mom, Grandpa Jo, the kids, Archie the dog…"></div>
@@ -323,20 +326,22 @@ document.addEventListener('visibilitychange', async () => { if (document.visibil
 const hr = '<hr style="border:0;border-top:1px solid var(--line);margin:0">';
 const V = {
   home() {
-    const d = S.d, open = d.asks.filter(a => !a.weekly && !a.taken_by && !a.done_at).slice(0, 3);
+    const d = S.d, open = alsoOpen().slice(0, 3);
     const hrs = hoursByMember(d.members, d.entries, thisMonth()), L = balances(ledgerMembers(), d.costs, d.payments);
     const mine = L.owes.filter(o => o.from === S.uid || o.to === S.uid), u = d.updates[0];
     const shades = ['var(--teal)', '#6FB3A9', '#A9CBC4', '#C9D9D5', '#DCE7E4'];
     const totalH = Object.values(hrs).reduce((a, b) => a + b, 0);
     const seen = u ? d.reads.filter(r => r.update_id === u.id && r.user_id !== u.author).map(r => plain(r.user_id)) : [];
     return `<div class="top"><div class="grow"><div class="eyebrow">Caring for ${esc(careFor())} · ${d.members.map(m => esc(m.display_name)).join(', ')}</div><h1>This week</h1></div><button class="btn" data-a="log">+ Log time</button></div>
-    ${isCaregiver() ? d.pending.map(p => `<section class="card warm"><div class="t">${esc(p.display_name)} wants to join</div><div class="m">They opened your invite link and signed in as a new member. Only approve people you know.</div><div class="pair"><button class="ghost amb" data-a="decline" data-id="${p.user_id}">Decline</button><button class="btn amb" data-a="approve" data-id="${p.user_id}">Approve</button></div></section>`).join('') : ''}
+    ${isOrganizer() ? d.pending.map(p => `<section class="card warm"><div class="t">${esc(p.display_name)} wants to join</div><div class="m">They opened your invite link and signed in as a new member. Only approve people you know.</div><div class="pair"><button class="ghost amb" data-a="decline" data-id="${p.user_id}">Decline</button><button class="btn amb" data-a="approve" data-id="${p.user_id}">Approve</button></div></section>`).join('') : ''}
     ${d.members.length < 2 && !d.pending.length ? `<section class="card warm"><div class="t">Invite your helpers</div><div class="m">Carry Together works once everyone helping is in. Send one link by text.</div><button class="btn amb wide" data-a="invite">Get the invite link</button></section>` : ''}
     ${Push.supported() && !Push.choice() && !Push.blocked() ? `<section class="card"><div class="t">Get notified instead of texted</div><div class="m">Hear about new asks, updates, payments and reminders from ${esc(careFor())}'s circle on this ${NATIVE ? 'phone' : 'device'}. You can turn it off in Settings.</div><div class="pair"><button class="ghost" data-a="pushlater">Not now</button><button class="btn" data-a="pushon">Turn on</button></div></section>` : ''}
     ${medsCard()}
-    <section class="card"><div class="head"><h2>Needs help</h2><a class="link" href="#asks">Ask for help</a></div>
-      ${open.length ? open.map(a => `<div class="row"><div class="grow"><div class="t">${esc(a.title)}</div><div class="m">${esc(a.when_text || 'Any time')} · asked by ${esc(nm(a.created_by))}</div></div>${a.created_by === S.uid ? '' : `<button class="ghost" data-a="take" data-id="${a.id}">I'll do it</button>`}</div>`).join(hr) : '<div class="empty">Nothing open right now.</div>'}
-    </section>
+    ${unmarkedCard()}
+    ${weekCard()}
+    ${open.length ? `<section class="card"><div class="head"><h2>Also needs someone</h2><a class="link" href="#asks">All asks</a></div>
+      ${open.map(a => `<div class="row"><div class="grow"><div class="t">${esc(a.title)}</div><div class="m">${esc(whenOf(a) || 'Any time')} · asked by ${esc(a.created_by === S.uid ? 'you' : plain(a.created_by))}</div></div><button class="ghost" data-a="take" data-id="${a.id}">I'll do it</button></div>`).join(hr)}
+    </section>` : ''}
     <section class="card"><div class="head"><h2>Time with ${esc(careFor())}</h2><span class="m">Hours logged in ${monthName()}</span></div>
       ${totalH ? `<div class="bar">${d.members.map((m, i) => `<div style="flex:${hrs[m.user_id] || 0};background:${shades[i % shades.length]}"></div>`).join('')}</div>` : `<div class="m">No time logged yet this month. Tap + Log time after you help ${esc(careFor())}.</div>`}
       <div class="head" style="font-size:13px">${d.members.map(m => `<span><b>${esc(m.display_name)}</b> ${+(hrs[m.user_id] || 0).toFixed(1)} hrs</span>`).join('')}</div></section>
@@ -350,18 +355,16 @@ const V = {
     <div class="pair"><button class="link" data-a="invite">Invite someone</button><button class="link" data-a="settings">Settings</button></div>`;
   },
   asks() {
-    const d = S.d, rep = d.asks.filter(a => a.weekly), open = d.asks.filter(a => !a.weekly && !a.taken_by && !a.done_at), taken = d.asks.filter(a => !a.weekly && a.taken_by && !a.done_at);
-    return `<div class="grow"><div class="eyebrow">Caring for ${esc(careFor())}</div><h1>Asks</h1></div>
-    <form class="card" id="f-ask"><label for="at" style="font:700 17px Manrope,sans-serif;color:var(--ink)">Ask your circle</label>
-      <input id="at" required maxlength="120" placeholder="e.g. Sit with ${esc(careFor())} Friday evening">
-      <input id="aw" maxlength="60" placeholder="When (e.g. Fri 6:00 pm)" aria-label="When">
-      <div class="seg" role="group" aria-label="How often"><button type="button" data-weekly="0" aria-pressed="${!S.weekly}">One time</button><button type="button" data-weekly="1" aria-pressed="${S.weekly}">Every week</button></div>
-      <button class="btn wide">Send ask</button></form>
-    <h2>Every week</h2>
-    <div class="list">${rep.map(a => `<div class="row"><div class="av">${a.taken_by ? esc(plain(a.taken_by)[0]) : '?'}</div><div class="grow"><div class="t">${esc(a.title)}</div><div class="m">${esc(a.when_text || 'Weekly')} · ${a.taken_by ? esc(nm(a.taken_by)) + (a.due ? ` · done ${a.kept} of ${a.due} weeks` : '') : 'nobody yet'}</div></div>${a.taken_by ? (a.taken_by === S.uid ? `<button class="ghost" data-a="kept" data-id="${a.id}">Done</button>` : '') : `<button class="ghost" data-a="take" data-id="${a.id}">I'll do it</button>`}</div>`).join('') || '<div class="empty">Nothing weekly yet. Choose “Every week” when you ask.</div>'}</div>
+    const d = S.d, today = todayISO(), rep = d.asks.filter(a => a.weekly && !a.ended_at), open = byDay(d.asks.filter(a => !a.weekly && !a.taken_by && !a.done_at)), taken = byDay(d.asks.filter(a => !a.weekly && a.taken_by && !a.done_at));
+    const row = (a, meta, btn = '') => `<div class="row"><button class="turnb" data-a="turn" data-id="${a.id}" data-date="${nextDate(a, today)}"><span class="t">${esc(a.title)}</span><span class="m">${meta}</span></button>${btn}</div>`;
+    const history = a => { const k = a.on_date ? kept(a, d.turns, today) : { done: a.kept, of: a.due }; return k.of ? ` · done ${k.done} of the last ${k.of}` : ''; };
+    return `<div class="top"><div class="grow"><div class="eyebrow">Caring for ${esc(careFor())}</div><h1>Asks</h1></div><button class="btn" data-a="plan">+ Add</button></div>
     <h2>Still needs someone</h2>
-    <div class="list">${open.map(a => `<div class="row"><div class="grow"><div class="t">${esc(a.title)}</div><div class="m">${esc(a.when_text || 'Any time')} · asked by ${esc(nm(a.created_by))}</div></div><button class="ghost" data-a="take" data-id="${a.id}">I'll do it</button></div>`).join('') || '<div class="empty">Nothing open</div>'}</div>
-    ${taken.length ? `<h2>Someone's on it</h2><div class="list">${taken.map(a => `<div class="row"><div class="grow"><div class="t">${esc(a.title)}</div><div class="m">${esc(a.when_text || 'Any time')} · ${esc(nm(a.taken_by))} ${a.taken_by === S.uid ? 'are' : 'is'} on it</div></div>${a.taken_by === S.uid ? `<button class="ghost" data-a="finish" data-id="${a.id}">Done</button>` : ''}</div>`).join('')}</div>` : ''}`;
+    <div class="list">${open.map(a => row(a, `${esc(whenOf(a) || 'Any time')} · asked by ${esc(a.created_by === S.uid ? 'you' : plain(a.created_by))}`, `<button class="ghost" data-a="take" data-id="${a.id}">I'll do it</button>`)).join('') || '<div class="empty">Nothing open right now</div>'}</div>
+    <h2>Every week</h2>
+    <div class="list">${rep.map(a => row(a, `${esc(whenOf(a) || 'Weekly')} · ${a.taken_by ? esc(nm(a.taken_by)) : '<b class="need">nobody yet</b>'}${history(a)}`,
+      a.on_date ? '' : canEdit(a) ? `<button class="ghost" data-a="editask" data-id="${a.id}">Set a day</button>` : a.taken_by ? '' : `<button class="ghost" data-a="take" data-id="${a.id}">I'll do it</button>`)).join('') || '<div class="empty">Nothing weekly yet. Choose “Every week” when you add something.</div>'}</div>
+    ${taken.length ? `<h2>Someone's on it</h2><div class="list">${taken.map(a => row(a, `${esc(whenOf(a) || 'Any time')} · ${esc(nm(a.taken_by))}`, a.taken_by === S.uid && (!a.on_date || a.on_date <= today) ? `<button class="ghost" data-a="finish" data-id="${a.id}">Done</button>` : '')).join('')}</div>` : ''}`;
   },
   money() {
     const d = S.d, L = balances(ledgerMembers(), d.costs, d.payments);
@@ -372,13 +375,13 @@ const V = {
     return `<div class="top"><div class="grow"><div class="eyebrow">Caring for ${esc(careFor())}</div><h1>Money</h1></div><button class="btn" data-a="cost">+ Add cost</button></div>
     <section class="card"><div class="m">Shared costs so far · split evenly between ${sharers(d.members).length} ${sharers(d.members).length === 1 ? 'person' : 'people'}</div><div class="big">${usd(L.total)}</div><div class="m">${usd(L.share)} each${d.members.some(m => m.shares_costs === false) ? ` · not in the split: ${d.members.filter(m => m.shares_costs === false).map(m => esc(nm(m.user_id))).join(', ')}` : ''}${d.former.length ? ' · people who left keep their share of costs from before they left' : ''}</div></section>
     ${mine.map(o => { const p = pending(o.from, o.to); return p ?
-      `<section class="card done"><div class="t">You sent ${usd(p.amount_cents)} to ${esc(who(o.to))} by ${esc(p.via)}</div><div class="m">${isFormer(o.to) ? `They've left the circle, so the caregiver confirms it once it arrives.` : `${esc(plain(o.to))} will confirm when it arrives. Only the person paid can mark it settled.`}</div></section>` :
+      `<section class="card done"><div class="t">You sent ${usd(p.amount_cents)} to ${esc(who(o.to))} by ${esc(p.via)}</div><div class="m">${isFormer(o.to) ? `They've left the circle, so an organizer confirms it once it arrives.` : `${esc(plain(o.to))} will confirm when it arrives. Only the person paid can mark it settled.`}</div></section>` :
       `<section class="card warm"><div class="m" style="color:var(--amber);font-weight:600">Your share</div><div class="big">You owe ${esc(who(o.to))} ${usd(o.cents)}</div>${isFormer(o.to) ? `<div class="m">For costs from before they left the circle.</div>` : ''}<button class="btn amb wide" data-a="pay" data-to="${o.to}" data-c="${o.cents}">Pay ${esc(plain(o.to))}</button></section>`; }).join('')}
     ${toMe.length ? `<h2>Paying you back</h2>${toMe.map(o => { const p = pending(o.from, o.to), n = lastNudge(o.from); return `<section class="card warm"><div class="grow"><div class="t">${p ? `${esc(plain(o.from))} says they sent ${usd(p.amount_cents)} by ${esc(p.via)}` : `${esc(who(o.from))} owes you ${usd(o.cents)}`}</div><div class="m">${p ? 'Check that it arrived, then confirm' : isFormer(o.from) ? `They've left the circle. Settle up with them directly, then mark it here.` : n ? 'Reminded ' + short(n.sent_at) : 'No reminder sent yet'}</div></div>
       <div class="pair">${p || isFormer(o.from) ? '' : `<button class="btn amb" data-a="nudge" data-to="${o.from}" data-c="${o.cents}">Send a reminder</button>`}<button class="ghost amb" data-a="paid" data-from="${o.from}" data-c="${p ? p.amount_cents : o.cents}" data-pid="${p ? p.id : ''}">They paid me</button></div></section>`; }).join('')}
       <div class="m">They pay in their own app. No money passes through Carry Together.</div>` : ''}
     ${!mine.length && !toMe.length ? `<section class="card done"><div class="t">Everyone's paid up</div></section>` : ''}
-    ${rest.map(o => { const p = pending(o.from, o.to); return isCaregiver() && p && isFormer(o.to) ?
+    ${rest.map(o => { const p = pending(o.from, o.to); return isOrganizer() && p && isFormer(o.to) ?
       `<section class="card warm"><div class="grow"><div class="t">${esc(plain(o.from))} says they sent ${esc(who(o.to))} ${usd(p.amount_cents)} by ${esc(p.via)}</div><div class="m">They can't confirm it now, so you can once you know it arrived.</div></div><button class="ghost amb" data-a="confirmfor" data-pid="${p.id}">Confirm for them</button></section>` :
       `<div class="m">${esc(who(o.from))} owes ${esc(who(o.to))} ${usd(o.cents)}</div>`; }).join('')}
     <h2>Costs</h2>
@@ -400,6 +403,39 @@ const V = {
     <div class="m" style="text-align:center">For a personal care agreement, Medicaid paperwork, or a power-of-attorney accounting.</div>`;
   }
 };
+
+/* ---------- the shared week ---------- */
+// When an ask happens, in words. Older asks have only typed text.
+const whenOf = a => a.on_date ? whenText(a.on_date, a.at_time, a.weekly) : a.when_text;
+const canEdit = a => a.created_by === S.uid || isOrganizer();
+const byDay = list => list.slice().sort((a, b) => ((a.on_date || '9') + (a.at_time || '99')).localeCompare((b.on_date || '9') + (b.at_time || '99')));
+const weekStart = () => addDays(todayISO(), S.week * 7);
+// Open one-time asks the week card isn't already showing: no day set, later on, or a day that's gone by
+function alsoOpen() {
+  const from = weekStart(), to = addDays(from, 6);
+  return byDay(S.d.asks.filter(a => !a.weekly && !a.taken_by && !a.done_at && !(a.on_date >= from && a.on_date <= to)));
+}
+
+function weekCard() {
+  const today = todayISO(), from = weekStart();
+  const item = o => {
+    const time = o.ask.at_time ? clockTime(o.ask.at_time) + ' · ' : '', mineDue = o.who === S.uid && !o.done && o.date <= today;
+    const status = o.done ? `Done${o.who ? ' by ' + esc(o.who === S.uid ? 'you' : plain(o.who)) : ''} ✓` : o.who ? esc(nm(o.who)) : '<b class="need">Needs someone</b>';
+    return `<div class="row"><button class="turnb" data-a="turn" data-id="${o.ask.id}" data-date="${o.date}"><span class="t">${esc(o.ask.title)}</span><span class="m">${time}${status}</span></button>${
+      !o.who && !o.done && o.date >= today ? `<button class="ghost amb" data-a="${o.ask.weekly ? 'turn' : 'take'}" data-id="${o.ask.id}" data-date="${o.date}">I'll do it</button>` : mineDue ? `<button class="ghost" data-a="${o.ask.weekly ? 'turndone' : 'finish'}" data-id="${o.ask.id}" data-date="${o.date}">Done</button>` : ''}</div>`;
+  };
+  return `<section class="card week"><div class="head"><h2>Who's doing what</h2><button class="link" data-a="plan">+ Add</button></div>
+    <div class="weeknav"><button class="arrow" data-a="week" data-n="-1" aria-label="Earlier week"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button><span>${S.week === 0 ? 'Next 7 days' : `${shortDate(from)} – ${shortDate(addDays(from, 6))}`}</span><button class="arrow" data-a="week" data-n="1" aria-label="Later week"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button></div>
+    ${days(S.d.asks, S.d.turns, from).map(d => `<div class="day${d.date === today ? ' today' : ''}"><div class="date"><span>${d.date === today ? 'Today' : dayName(d.date)}</span><b>${+d.date.slice(8)}</b></div><div class="grow">${d.items.map(item).join('') || (d.date < today ? '<div class="none">Nothing planned</div>' : `<button class="none" data-a="plan" data-date="${d.date}" aria-label="Add something on ${dayName(d.date, 'long')}, ${shortDate(d.date)}">Nothing planned<span aria-hidden="true">+</span></button>`)}</div></div>`).join('')}</section>`;
+}
+
+// Your turns from the past week that nobody marked done
+function unmarkedCard() {
+  const list = unmarked(S.d.asks, S.d.turns, S.uid, todayISO());
+  if (!list.length) return '';
+  return `<section class="card warm"><h2>Did these happen?</h2>${list.map(o => `<div class="grow"><div class="t">${esc(o.ask.title)}</div><div class="m">${dayName(o.date, 'long')}, ${shortDate(o.date)}</div></div>
+    <div class="pair"><button class="ghost amb" data-a="${o.ask.weekly ? 'drop' : 'droponce'}" data-id="${o.ask.id}" data-date="${o.date}" data-quiet="1">No</button><button class="btn amb" data-a="${o.ask.weekly ? 'turndone' : 'finish'}" data-id="${o.ask.id}" data-date="${o.date}">Yes, log it</button></div>`).join(hr)}</section>`;
+}
 
 function recordItems(m) {
   const d = S.d;
@@ -454,12 +490,43 @@ const head = t => `<h2 id="sheet-title">${t}</h2>`;
 const cancel = '<button type="button" class="ghost" data-a="close">Cancel</button>';
 
 const Sheets = {
-  log(prefill = '', askId = '', kind = '') {
-    sheet(`${head(`Log time with ${esc(careFor())}`)}<form id="f-log" class="card" style="padding:0;border:0" data-ask="${askId}" data-kind="${kind}">
+  log(prefill = '', askId = '', kind = '', date = '') {
+    sheet(`${head(`Log time with ${esc(careFor())}`)}<form id="f-log" class="card" style="padding:0;border:0" data-ask="${askId}" data-kind="${kind}" data-date="${date}">
       ${field('lw', 'What you did', `required maxlength="120" value="${esc(prefill)}" placeholder="e.g. Visit + meal prep"`)}
       <div class="pair">${field('lh', 'Hours', 'type="number" step="0.25" min="0" max="24" inputmode="decimal" value="2"')}${field('lm', 'Miles driven', 'type="number" step="0.1" min="0" inputmode="decimal" placeholder="0"')}</div>
-      ${field('ld', 'Date', `type="date" value="${todayISO()}" max="${todayISO()}" required`)}
+      ${field('ld', 'Date', `type="date" value="${date && date < todayISO() ? date : todayISO()}" max="${todayISO()}" required`)}
       <div class="pair">${cancel}<button class="btn">Save to record</button></div></form>`);
+  },
+  // Add something to the week, or change it
+  ask(a = null, date = '') {
+    S.weekly = !!a?.weekly;
+    const day = a ? a.on_date || '' : date, who = a?.taken_by || '';
+    sheet(`${head(a ? 'Change this' : 'What needs doing?')}<form id="f-ask" class="card" style="padding:0;border:0" data-id="${a?.id || ''}">
+      ${field('at', 'What', `required maxlength="120" value="${esc(a?.title || '')}" placeholder="e.g. Take ${esc(careFor())} to the store"`)}
+      <div class="pair">${field('ad', 'Day', `type="date" value="${day}"${a ? '' : ` min="${todayISO()}"`}`)}${field('ah', 'Time (optional)', `type="time" value="${a?.at_time || ''}"`)}</div>
+      ${a && !a.on_date && a.when_text ? `<div class="m">It says “${esc(a.when_text)}” now.</div>` : ''}
+      <div class="seg" role="group" aria-label="How often"><button type="button" data-weekly="0" aria-pressed="${!S.weekly}">One time</button><button type="button" data-weekly="1" aria-pressed="${S.weekly}">Every week</button></div>
+      <div class="field"><label for="aw">Who's doing it</label><select id="aw"><option value="">Nobody yet, ask the circle</option>${[me(), ...others()].map(m => `<option value="${m.user_id}"${m.user_id === who ? ' selected' : ''}>${m.user_id === S.uid ? 'Me' : esc(m.display_name)}</option>`).join('')}</select></div>
+      <div class="pair">${cancel}<button class="btn">${a ? 'Save' : 'Add'}</button></div></form>`);
+  },
+  // One thing on one day: who has it, and what you can do about it
+  turn(a, date) {
+    const today = todayISO(), o = date && occurrence(a, S.d.turns, date), wk = a.weekly && a.on_date, d = `data-id="${a.id}" data-date="${date}"`;
+    const person = o ? o.who : a.taken_by, done = o ? o.done : !!a.done_at, day = date ? dayName(date, 'long') : '';
+    const mine = person === S.uid, open = !person && !done, free = open && !(date && date < today);
+    const acts = [
+      free && wk && `<button class="btn wide" data-a="takeone" ${d}>I'll do it on ${dayName(date)}, ${shortDate(date)}</button>`,
+      free && wk && !a.taken_by && `<button class="ghost wide" data-a="takeall" ${d}>I'll do it every ${day}</button>`,
+      free && !wk && `<button class="btn wide" data-a="take" ${d}>I'll do it</button>`,
+      mine && !done && (!date || date <= today) && `<button class="btn wide" data-a="${wk ? 'turndone' : a.weekly ? 'kept' : 'finish'}" ${d}>Done</button>`,
+      person && !done && (mine || isOrganizer()) && (wk || !a.weekly) && `<button class="ghost wide" data-a="${wk ? 'drop' : 'droponce'}" ${d}>${mine ? "I can't make it" : esc(plain(person)) + " can't make it"}</button>`,
+      wk && a.taken_by === S.uid && `<button class="link" data-a="dropall" ${d} style="align-self:center">Stop doing this every week</button>`
+    ].filter(Boolean).join('');
+    const when = !date ? whenOf(a) || 'Any time' : `${day}, ${shortDate(date)}${a.at_time ? ', ' + clockTime(a.at_time) : ''}${wk ? ' · every week' : ''}`;
+    sheet(`${head(esc(a.title))}<div class="grow"><div class="t">${done ? `Done${person ? ' by ' + esc(mine ? 'you' : plain(person)) : ''}` : person ? (mine ? "You're doing this" : `${esc(plain(person))} is doing this`) : 'Nobody has this yet'}</div><div class="m">${esc(when)}</div><div class="m">Added by ${esc(a.created_by === S.uid ? 'you' : plain(a.created_by))}</div></div>
+      ${acts}
+      ${canEdit(a) && !a.done_at && !a.ended_at ? `<div class="pair"><button class="link" style="justify-content:center" data-a="editask" ${d}>Change</button><button class="link" style="justify-content:center;color:var(--amber)" data-a="askend" ${d}>${a.weekly ? 'Stop repeating' : 'Remove'}</button></div>` : ''}
+      <button class="ghost wide" style="border-color:var(--line);color:var(--ink)" data-a="close">Close</button>`);
   },
   cost() {
     sheet(`${head('Add a shared cost')}<form id="f-cost" class="card" style="padding:0;border:0">
@@ -514,9 +581,11 @@ const Sheets = {
       ${field('hc', 'Cash App', `maxlength="40" placeholder="$yourname" value="${esc(h['Cash App'] || '')}"`)}
       <div class="pair">${cancel}<button class="btn">Save</button></div></form>
       <div class="field"><label>People in this circle</label>
-      <div class="list">${S.d.members.map(p => `<div class="row"><div class="grow"><div class="t">${esc(p.display_name)}${p.user_id === S.uid ? ' (you)' : ''}</div><div class="m">${p.role === 'caregiver' ? 'Caregiver' : 'Helper'}${isCaregiver() ? '' : p.shares_costs === false ? ' · not in the cost split' : ''}</div>${isCaregiver() ? `<label class="m" style="display:flex;align-items:center;gap:8px;min-height:44px"><input type="checkbox" data-a="split" data-id="${p.user_id}" ${p.shares_costs !== false ? 'checked' : ''} style="width:22px;height:22px;margin:0;accent-color:var(--teal)"> Shares costs</label>` : ''}</div>${p.user_id === S.uid ? (isCaregiver() ? '' : `<button class="ghost amb" data-a="askleave">Leave</button>`) : (isCaregiver() ? `<button class="ghost amb" data-a="askremove" data-id="${p.user_id}">Remove</button>` : '')}</div>`).join('')}</div></div>
+      <div class="list">${S.d.members.map(p => `<div class="row"><div class="grow"><div class="t">${esc(p.display_name)}${p.user_id === S.uid ? ' (you)' : ''}</div><div class="m">${p.role === 'caregiver' ? 'Organizer' : 'Helper'}${isOrganizer() ? '' : p.shares_costs === false ? ' · not in the cost split' : ''}</div>${isOrganizer() ? `<label class="m" style="display:flex;align-items:center;gap:8px;min-height:44px"><input type="checkbox" data-a="split" data-id="${p.user_id}" ${p.shares_costs !== false ? 'checked' : ''} style="width:22px;height:22px;margin:0;accent-color:var(--teal)"> Shares costs</label>` : ''}</div>${p.user_id === S.uid
+        ? (isOrganizer() && !others().some(o => o.role === 'caregiver') ? '' : `<div style="display:grid;gap:8px">${isOrganizer() ? '<button class="ghost" data-a="askstep">Step down</button>' : ''}<button class="ghost amb" data-a="askleave">Leave</button></div>`)
+        : isOrganizer() && p.role !== 'caregiver' ? `<div style="display:grid;gap:8px"><button class="ghost" data-a="askorg" data-id="${p.user_id}">Make organizer</button><button class="ghost amb" data-a="askremove" data-id="${p.user_id}">Remove</button></div>` : ''}</div>`).join('')}</div></div>
       <div class="field"><label>Notifications on this ${NATIVE ? 'phone' : 'device'}</label>${pushSetting()}</div>
-      ${isCaregiver() ? '<div class="m">Turn off “Shares costs” for a babysitter or paid helper. They owe no share, but still get paid back for anything they buy.</div>' : ''}
+      ${isOrganizer() ? '<div class="m">Turn off “Shares costs” for a babysitter or paid helper. They owe no share, but still get paid back for anything they buy.</div>' : ''}
       <div class="m">Signed in as ${esc(S.session.user.email)}</div>
       ${S.circles.length > 1 ? `<div class="field"><label>Switch circle</label>${S.circles.map(c => `<button class="ghost" data-a="switch" data-id="${c.circle_id}">${esc(c.circles?.care_for || 'Circle')}${c.circle_id === S.circleId ? ' (current)' : ''}</button>`).join('')}</div>` : ''}
       <div class="pair"><button class="link" data-a="signout">Sign out</button><a class="link" href="${PUBLIC_URL}privacy.html" target="_blank" rel="noopener">Privacy policy</a></div>
@@ -543,12 +612,12 @@ document.addEventListener('click', async e => {
     case 'reload': return location.reload();
     case 'again': return viewSignIn();
     case 'askdelete': {
-      const soleCare = isCaregiver() && !others().some(m => m.role === 'caregiver');
+      const soleCare = isOrganizer() && !others().some(m => m.role === 'caregiver');
       const heir = others()[0];
       return sheet(`${head('Delete your account?')}<p style="margin:0">This deletes your account, sign-in email, name and payment usernames now. It can't be undone.</p>
         <ul class="m" style="margin:0;padding-left:20px;display:grid;gap:6px">
           <li>Time, costs and paybacks you added stay in each circle's record as "Former member", and your share of costs stays in the split.</li>
-          ${!others().length ? `<li>Nobody else is in ${esc(careFor())}'s circle, so the circle and its record are deleted too.</li>` : soleCare ? `<li>${esc(heir.display_name)} becomes caregiver of ${esc(careFor())}'s circle.</li>` : ''}
+          ${!others().length ? `<li>Nobody else is in ${esc(careFor())}'s circle, so the circle and its record are deleted too.</li>` : soleCare ? `<li>${esc(heir.display_name)} becomes organizer of ${esc(careFor())}'s circle.</li>` : ''}
           ${S.circles.length > 1 ? `<li>This applies to all ${S.circles.length} of your circles.</li>` : ''}
         </ul>
         <p class="m" style="margin:0">Want what you logged removed too? Email ${SUPPORT_EMAIL} after deleting. <a class="link" href="${PUBLIC_URL}delete-account.html" target="_blank" rel="noopener">Details</a></p>
@@ -560,6 +629,41 @@ document.addEventListener('click', async e => {
     case 'noinvite': store.set('ct-invite', null); return boot();
     case 'switch': store.set('ct-circle', b.dataset.id); closeSheet(); S.circleId = b.dataset.id; return act(async () => {}, 'Switched circle');
     case 'log': return Sheets.log();
+    case 'plan': return Sheets.ask(null, b.dataset.date || '');
+    case 'editask': return Sheets.ask(ask);
+    case 'turn': return Sheets.turn(ask, b.dataset.date || '');
+    case 'week': { S.week = Math.max(-8, Math.min(26, S.week + +b.dataset.n)); const y = $('#screen').scrollTop; render(); $('#screen').scrollTop = y; $(`[data-a=week][data-n="${b.dataset.n}"]`)?.focus(); return; }
+    case 'turndone': return Sheets.log(ask.title, ask.id, 'turn', b.dataset.date);
+    case 'takeone':
+    case 'takeall':
+      closeSheet();
+      return act(() => q(sb.rpc('take_turn', { p_ask: ask.id, p_date: b.dataset.date, p_every: a === 'takeall' })), a === 'takeall' ? "It's yours each week" : "You're on it");
+    case 'drop':
+    case 'dropall':
+    case 'droponce': {
+      const date = b.dataset.date, every = a === 'dropall', holder = every || a === 'droponce' ? ask.taken_by : occurrence(ask, S.d.turns, date)?.who;
+      closeSheet(); busy(b, true);
+      try {
+        if (a === 'droponce') await q(sb.from('asks').update({ taken_by: null }).eq('id', ask.id).eq('taken_by', holder).select());
+        else await q(sb.rpc('release_turn', { p_ask: ask.id, p_date: date, p_every: every }));
+      } catch (err) { busy(b, false); return fail(err); }
+      await act(async () => {}, b.dataset.quiet ? 'OK, not logged' : 'It needs someone now');
+      const when = every || !date ? whenOf(ask) : whenText(date, ask.at_time, false);
+      if (!b.dataset.quiet && others().length) offerShare('It needs someone now', `Can someone cover for ${holder === S.uid ? 'me' : plain(holder)}? ${ask.title}${when ? ' (' + when + ')' : ''}. Claim it in Carry Together: ${appUrl()}#home`, 'It shows as needing someone on Home. Want to text everyone so they know?');
+      return;
+    }
+    case 'askend':
+      return sheet(`<h2 id="sheet-title">${ask.weekly ? 'Stop repeating' : 'Remove'} “${esc(ask.title)}”?</h2><p style="margin:0" class="m">${ask.weekly ? 'It comes off the week from today on. Weeks already done stay.' : 'It comes off the week for everyone.'}</p><div class="pair"><button class="ghost" data-a="close">Cancel</button><button class="btn amb" data-a="endask" data-id="${ask.id}">${ask.weekly ? 'Stop repeating' : 'Remove'}</button></div>`);
+    case 'endask':
+      closeSheet();
+      return act(() => q(sb.from('asks').update({ ended_at: new Date().toISOString() }).eq('id', ask.id)), ask.weekly ? 'It no longer repeats' : 'Removed');
+    case 'askorg':
+      return sheet(`<h2 id="sheet-title">Make ${esc(plain(b.dataset.id))} an organizer?</h2><p style="margin:0" class="m">You'll be equals. Organizers approve and remove helpers, and choose who shares costs. You can't undo this: only ${esc(plain(b.dataset.id))} can step down later.</p><div class="pair"><button class="ghost" data-a="settings">Cancel</button><button class="btn" data-a="setorg" data-id="${b.dataset.id}" data-on="1">Make organizer</button></div>`);
+    case 'askstep':
+      return sheet(`<h2 id="sheet-title">Step down as organizer?</h2><p style="margin:0" class="m">You stay in the circle as a helper. Another organizer would have to make you one again.</p><div class="pair"><button class="ghost" data-a="settings">Cancel</button><button class="btn amb" data-a="setorg" data-id="${S.uid}" data-on="">Step down</button></div>`);
+    case 'setorg':
+      closeSheet();
+      return act(() => q(sb.rpc('set_organizer', { p_circle: S.circleId, p_user: b.dataset.id, p_on: !!b.dataset.on })), b.dataset.on ? `${plain(b.dataset.id)} is now an organizer` : "You're now a helper");
     case 'meds': return medsOn() ? Sheets.meds() : undefined;
     case 'pushon': {
       busy(b, true);
@@ -608,7 +712,7 @@ document.addEventListener('click', async e => {
     case 'askremove':
       return sheet(`<h2 id="sheet-title">Remove ${esc(plain(b.dataset.id))}?</h2><p style="margin:0" class="m">They lose access right away. What they logged stays in the record, any ask they'd claimed goes back to open, and their share of costs so far stays in the split.</p><div class="pair"><button class="ghost" data-a="close">Cancel</button><button class="btn amb" data-a="remove" data-id="${b.dataset.id}">Remove</button></div>`);
     case 'askleave':
-      return sheet(`<h2 id="sheet-title">Leave this circle?</h2><p style="margin:0" class="m">You lose access right away. What you logged stays in the circle's record, and your share of costs so far stays in the split. To come back, ask the caregiver for help.</p><div class="pair"><button class="ghost" data-a="close">Cancel</button><button class="btn amb" data-a="remove" data-id="${S.uid}">Leave</button></div>`);
+      return sheet(`<h2 id="sheet-title">Leave this circle?</h2><p style="margin:0" class="m">You lose access right away. What you logged stays in the circle's record, and your share of costs so far stays in the split. To come back, ask an organizer for help.</p><div class="pair"><button class="ghost" data-a="close">Cancel</button><button class="btn amb" data-a="remove" data-id="${S.uid}">Leave</button></div>`);
     case 'remove': {
       const leaving = b.dataset.id === S.uid;
       closeSheet();
@@ -617,13 +721,13 @@ document.addEventListener('click', async e => {
       return act(async () => {}, 'Removed');
     }
     case 'take':
-      busy(b, true);
+      closeSheet(); busy(b, true);
       return act(async () => {
         const r = await q(sb.from('asks').update({ taken_by: S.uid }).eq('id', ask.id).is('taken_by', null).select());
         if (!r.length) throw new Error('Someone already took that one');
       }, ask.weekly ? "It's yours each week" : `You're on it`);
     case 'kept': return Sheets.log(ask.title, ask.id, 'kept');
-    case 'finish': return Sheets.log(ask.title, ask.id, 'finish');
+    case 'finish': return Sheets.log(ask.title, ask.id, 'finish', ask.on_date || '');
     case 'pay': return Sheets.pay(b.dataset.to, +b.dataset.c);
     case 'sent':
       if (b.tagName !== 'A') e.preventDefault();
@@ -706,14 +810,27 @@ document.addEventListener('submit', async e => {
       await boot(); return Sheets.invite();
     }
     if (f.id === 'f-ask') {
-      const title = $('#at').value.trim(), when = $('#aw').value.trim();
-      await q(sb.from('asks').insert({ circle_id: S.circleId, title, when_text: when || null, weekly: S.weekly, created_by: S.uid }));
-      await loadData(); render();
-      toast('Ask posted');
-      if (others().length) offerShare('Ask posted', `Can someone help with ${careFor()}? ${title}${when ? ' (' + when + ')' : ''}. Claim it in Carry Together: ${appUrl()}#asks`);
+      const title = $('#at').value.trim(), date = $('#ad').value || null, time = $('#ah').value.slice(0, 5) || null, taker = $('#aw').value || null;
+      if (!date && time) throw new Error('Pick a day to go with that time');
+      if (!date && S.weekly) throw new Error('Pick the first day. It repeats every week from there.');
+      const old = S.d.asks.find(x => x.id === f.dataset.id), when = whenText(date, time, S.weekly) || (old && !old.on_date ? old.when_text : null) || null;
+      // when_text is what notifications and older versions of the app show
+      const row = { title, on_date: date, at_time: time, weekly: S.weekly, when_text: when, taken_by: taker };
+      // A new person answers for weeks from now on, never for earlier ones
+      if (!old || taker !== old.taken_by) row.taken_from = taker && S.weekly ? (date > todayISO() ? date : todayISO()) : null;
+      if (old) {
+        await q(sb.from('asks').update(row).eq('id', old.id));
+        closeSheet(); return act(async () => {}, 'Saved');
+      }
+      await q(sb.from('asks').insert({ circle_id: S.circleId, created_by: S.uid, ...row }));
+      closeSheet(); await loadData(); render();
+      toast(taker ? 'Added to the week' : 'Ask posted');
+      if (!taker && others().length) offerShare('Ask posted', `Can someone help with ${careFor()}? ${title}${when ? ' (' + when + ')' : ''}. Claim it in Carry Together: ${appUrl()}#home`);
       return;
     }
     if (f.id === 'f-log') {
+      // Mark the turn done first: it's safe to repeat if saving the time fails
+      if (f.dataset.kind === 'turn') await q(sb.rpc('finish_turn', { p_ask: f.dataset.ask, p_date: f.dataset.date }));
       const hours = $('#lh').value === '' ? null : +$('#lh').value, miles = $('#lm').value === '' ? null : +$('#lm').value;
       await q(sb.from('entries').insert({ circle_id: S.circleId, user_id: S.uid, what: $('#lw').value.trim(), hours, miles, entry_date: $('#ld').value }));
       const ask = S.d.asks.find(x => x.id === f.dataset.ask);

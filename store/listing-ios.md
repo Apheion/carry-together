@@ -52,7 +52,7 @@ PAYMENTS: The app never moves money. "Pay" opens Venmo, PayPal or Cash App with 
 
 HEALTH: The app gives no medical advice, diagnosis or measurements and doesn't use HealthKit.
 
-USER CONTENT: Circles are private. New people wait for the caregiver's approval, and the caregiver can remove anyone at any time in Settings. Reports go to david@fieldvectorhq.com.
+USER CONTENT: Circles are private. New people wait for an organizer's approval, and an organizer can remove anyone at any time in Settings. Reports go to david@fieldvectorhq.com.
 
 ACCOUNT DELETION: Settings > Delete my account. Please don't delete the demo account during review.
 

@@ -82,6 +82,20 @@ const Draft = {
 document.addEventListener('input', e => { if (e.target.closest('#sheet')) Draft.save(); });
 $('#scrim').addEventListener('click', e => { if (e.target.id === 'scrim') closeSheet(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
+// iPhone: the keyboard doesn't shrink the page, iOS slides the whole page up instead and the header runs
+// under the clock. While it's open, size the app to the space above it and undo the slide.
+// Android already resizes the page itself, so the two heights match there and this does nothing.
+const VV = window.visualViewport;
+function fitKeyboard() {
+  if (VV.scale > 1.01) return;   // pinch-zoomed, not a keyboard
+  const root = document.documentElement, typing = document.activeElement?.matches('input, textarea, select');
+  if (!typing || window.innerHeight - VV.height < 20) { root.style.removeProperty('--app-h'); return; }
+  const h = Math.round(VV.height) + 'px', changed = root.style.getPropertyValue('--app-h') !== h;
+  root.style.setProperty('--app-h', h);
+  if (window.scrollY || VV.offsetTop) window.scrollTo(0, 0);
+  if (changed) document.activeElement.scrollIntoView({ block: 'nearest' });
+}
+if (VV) { VV.addEventListener('resize', fitKeyboard); VV.addEventListener('scroll', fitKeyboard); document.addEventListener('focusin', () => requestAnimationFrame(fitKeyboard)); }
 function fail(e) { console.error(e); toast(e?.message?.includes('Failed to fetch') ? 'No connection. Try again in a moment.' : (e?.message || 'Something went wrong')); }
 
 // Share text with siblings: native share sheet on phones, else a text message, else copy.

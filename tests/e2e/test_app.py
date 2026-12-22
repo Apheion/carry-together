@@ -525,12 +525,32 @@ async def t_delete_account(pw, br):
     check('delete: solo circle and its record removed', st['circles'] == [] and st['costs'] == [], (st['circles'], len(st['costs'])))
     await s1.close()
 
+async def t_keyboard(pw, br):
+    # iPhone keyboard: the visual viewport shrinks, the page doesn't, and iOS scrolls the whole page up
+    a = await App(pw, br, me='dana', db=family()).open('#home'); p = a.page
+    await p.set_viewport_size({'width': 390, 'height': 844})
+    await p.click('[data-a=log]')
+    await p.locator('#sheet input:visible, #sheet textarea:visible').first.focus()
+    await p.evaluate("""() => { document.body.style.minHeight = '1400px'; window.scrollTo(0, 120);
+      Object.defineProperty(visualViewport, 'height', { value: 500, configurable: true });
+      visualViewport.dispatchEvent(new Event('resize')); }""")
+    await p.wait_for_timeout(150)
+    r = await p.evaluate("""() => { const b = q => document.querySelector(q).getBoundingClientRect();
+      return { y: scrollY, top: b('.phone').top, h: b('.phone').height, sheet: b('#sheet').bottom, f: document.activeElement.getBoundingClientRect().bottom }; }""")
+    check('keyboard: page stays put, header not under the clock', r['y'] == 0 and r['top'] == 0, r)
+    check('keyboard: app, sheet and field fit above it', r['h'] == 500 and r['sheet'] <= 500 and r['f'] <= 500, r)
+    await p.evaluate("() => { delete visualViewport.height; visualViewport.dispatchEvent(new Event('resize')); }")
+    h = await p.evaluate("document.querySelector('.phone').getBoundingClientRect().height")
+    check('keyboard: full height back when it closes', h == 844, h)
+    check('keyboard: no errors', not a.errors, a.errors)
+    await a.close()
+
 async def main():
     async with async_playwright() as pw:
         br = await pw.chromium.launch(executable_path=CHROME)
         tests = [lambda: t_reviewer(pw, br), lambda: t_drafts(pw, br), lambda: t_sign_in(pw, br, False), lambda: t_sign_in(pw, br, True), lambda: t_join_by_paste(pw, br),
                  lambda: t_caregiver(pw, br), lambda: t_sibling_pays(pw, br, False), lambda: t_sibling_pays(pw, br, True),
-                 lambda: t_claim(pw, br), lambda: t_android_extras(pw, br), lambda: t_stuck(pw, br), lambda: t_dates(pw, br), lambda: t_layout(pw, br), lambda: t_cost_split(pw, br), lambda: t_doses(pw, br), lambda: t_push(pw, br), lambda: t_former(pw, br), lambda: t_delete_account(pw, br)]
+                 lambda: t_claim(pw, br), lambda: t_android_extras(pw, br), lambda: t_stuck(pw, br), lambda: t_dates(pw, br), lambda: t_layout(pw, br), lambda: t_keyboard(pw, br), lambda: t_cost_split(pw, br), lambda: t_doses(pw, br), lambda: t_push(pw, br), lambda: t_former(pw, br), lambda: t_delete_account(pw, br)]
         for t in tests:
             try: await t()
             except Exception as e: RESULTS.append((f'CRASH in test', False, traceback.format_exc(limit=3)))

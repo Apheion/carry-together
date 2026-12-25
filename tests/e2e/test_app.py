@@ -296,6 +296,35 @@ async def t_push_fails(pw, br):
     await p.click('[data-a=settings]'); t = await a.text('#sheet')
     check('push: a phone that fails to register shows Off, not On', 'wait for a text' in t and await p.locator('#sheet [data-a=pushoff]').count() == 0, t); await a.close()
 
+async def t_circles(pw, br):
+    """Two circles: names and information always change together, and an alert opens the circle it's about."""
+    def two():
+        f=family(); f['circles'].append(dict(id='c2',care_for='Archie'))
+        m = lambda u, n, r, s='active': dict(circle_id='c2',user_id=u,display_name=n,role=r,status=s,joined_at='2026-01-01T00:00:00Z',pay_handles={})
+        f['members']+=[m('bekah','Bekah','caregiver'),m('dana','Dana','sibling')]
+        f['asks'].append(dict(id='z1',circle_id='c2',title='Walk Archie',on_date=None,weekly=False,created_by='bekah',taken_by=None,done_at=None,kept=0,due=0,created_at='2026-01-01T00:00:00Z'))
+        f['costs'].append(dict(id='zc',circle_id='c2',name='Vet bill',amount_cents=5000,paid_by='bekah',spent_on='2026-12-01',created_at='2026-12-01T00:00:00Z'))
+        return f
+    pick = lambda p: p.evaluate("()=>{document.querySelector('[data-a=circles]').click(); document.querySelector('#sheet [data-a=switch][data-id=c2]').click();}")
+    async def tab(a, r): await a.page.evaluate(f"location.hash='#{r}'"); await a.page.wait_for_timeout(200); return await a.text()
+    archie = lambda t: 'Caring for Archie' in t and 'Walk Archie' in t and 'porch' not in t
+    mom = lambda t: 'Caring for Mom' in t and 'porch' in t and 'Walk Archie' not in t
+    a = await App(pw, br, me='dana', db=two()).open(); p = a.page
+    await pick(p); check('circles: says which one is showing', 'Now showing Archie' in await a.toast()); check('circles: To do switched', archie(await tab(a, 'asks'))); t = await tab(a, 'money'); check('circles: Money switched', 'Vet bill' in t and 'Pharmacy' not in t)
+    await tab(a, 'home'); await p.click('.week .head [data-a=plan]'); await p.fill('#at', 'Brush Archie'); await p.click('#f-ask button.btn:not([type=button])'); await p.wait_for_timeout(300)
+    check('circles: a new item goes to the circle showing', [x['circle_id'] for x in (await a.db_state())['asks'] if x['title'] == 'Brush Archie'] == ['c2']); await p.keyboard.press('Escape')
+    await p.reload(); await p.wait_for_selector('.week'); check('circles: remembered after a restart', 'Caring for Archie' in await a.text())
+    await p.click('[data-a=settings]'); await p.click('#sheet [data-a=switch][data-id=c1]'); await a.toast(); check('circles: back from Settings', mom(await tab(a, 'asks'))); check('circles: no errors', not a.errors, a.errors); await a.close()
+    a = await App(pw, br, me='dana', db=two()).open(); p = a.page   # signal drops during the switch
+    await p.evaluate("()=>{const db=window.__FAKE.db; let v=db.costs; window.__fail=true; Object.defineProperty(db,'costs',{get(){ if(window.__fail) throw new Error('Failed to fetch'); return v; },set(x){v=x}}); }")
+    await pick(p); check('circles: a failed switch says so', 'No connection' in await a.toast()); await p.evaluate('window.__fail=false'); await p.keyboard.press('Escape'); check('circles: a failed switch stays on the old circle', mom(await tab(a, 'asks')))
+    await tab(a, 'home'); await pick(p); await p.wait_for_timeout(300); check('circles: trying again works', archie(await tab(a, 'asks'))); await a.close()
+    a = await App(pw, br, me='dana', db=two()).open(); await a.page.evaluate("document.dispatchEvent(new Event('visibilitychange'))"); await pick(a.page); await a.page.wait_for_timeout(400); check('circles: a refresh during the switch changes nothing', archie(await tab(a, 'asks'))); await a.close()
+    a = await App(pw, br, me='dana', db=two(), native=True).open(); p = a.page
+    send = lambda c: p.evaluate(f"__native.ls['PushNotifications.pushNotificationActionPerformed'].forEach(f => f({{notification: {{data: {{tab: 'asks', circle: '{c}'}}}}}}))")
+    await send('c2'); await p.wait_for_timeout(400); check('circles: tapping an alert opens its circle', archie(await a.text()), await a.text()); await send('gone'); await p.wait_for_timeout(300); check('circles: an alert from a circle you left changes nothing', archie(await a.text())); await a.close()
+    a = await App(pw, br, me='dana', db=two()).open('#asks', '?circle=c2'); check('circles: a web alert opens its circle', archie(await a.text()) and 'circle=' not in a.page.url, a.page.url); await a.close()
+
 async def t_tour(pw, br):
     """Welcome screens: once per person, off for good however they're closed, back on request."""
     saved = "window.__calls.filter(c => c[1] == 'updateUser').length"
@@ -743,7 +772,7 @@ async def main():
     async with async_playwright() as pw:
         br = await pw.chromium.launch(executable_path=CHROME)
         tests = [lambda: t_reviewer(pw, br), lambda: t_drafts(pw, br), lambda: t_sign_in(pw, br, False), lambda: t_sign_in(pw, br, True), lambda: t_join_by_paste(pw, br),
-                 lambda: t_caregiver(pw, br), lambda: t_week(pw, br), lambda: t_refills(pw, br), lambda: t_push_fails(pw, br), lambda: t_organizers(pw, br), lambda: t_tour(pw, br), lambda: t_refresh(pw, br), lambda: t_sibling_pays(pw, br, False), lambda: t_sibling_pays(pw, br, True),
+                 lambda: t_caregiver(pw, br), lambda: t_week(pw, br), lambda: t_refills(pw, br), lambda: t_push_fails(pw, br), lambda: t_circles(pw, br), lambda: t_organizers(pw, br), lambda: t_tour(pw, br), lambda: t_refresh(pw, br), lambda: t_sibling_pays(pw, br, False), lambda: t_sibling_pays(pw, br, True),
                  lambda: t_claim(pw, br), lambda: t_android_extras(pw, br), lambda: t_stuck(pw, br), lambda: t_dates(pw, br), lambda: t_layout(pw, br), lambda: t_self_contained(pw, br), lambda: t_keyboard(pw, br), lambda: t_cost_split(pw, br), lambda: t_doses(pw, br), lambda: t_push(pw, br), lambda: t_former(pw, br), lambda: t_delete_account(pw, br)]
         for t in tests:
             try: await t()

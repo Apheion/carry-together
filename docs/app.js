@@ -179,7 +179,12 @@ if (NATIVE && Push.supported()) {
     if (S.d) toast("Notifications couldn't be turned on. Try again in Settings.");
   });
   NPush.addListener('pushNotificationReceived', async n => { if (S.d) { try { await loadData(); render(); } catch {} } toast(n.title || 'New in Carry Together'); });
-  NPush.addListener('pushNotificationActionPerformed', ({ notification }) => { const t = notification?.data?.tab; if (t) location.hash = '#' + t; });
+  NPush.addListener('pushNotificationActionPerformed', async ({ notification }) => {
+    const { tab, circle } = notification?.data || {};
+    if (circle) store.set('ct-circle', circle);   // the app may still be starting: it opens the saved circle if you're in it
+    if (circle && circle !== S.circleId && S.circles.some(c => c.circle_id === circle)) { try { await switchCircle(circle); } catch (e) { return fail(e); } }
+    if (tab) location.hash = '#' + tab;
+  });
 }
 
 /* ---------- state ---------- */
@@ -189,6 +194,7 @@ const appUrl = () => NATIVE ? PUBLIC_URL : location.origin + location.pathname;
 
 const inviteToken = v => { v = String(v || '').trim(); const m = v.match(/[?&]invite=([^&#\s]+)/); return m ? decodeURIComponent(m[1]) : (/^[\w-]{8,}$/.test(v) ? v : null); };
 const params = new URLSearchParams(location.search);
+if (params.get('circle')) { store.set('ct-circle', params.get('circle')); history.replaceState(null, '', location.pathname + location.hash); }   // from a web alert
 if (params.get('invite')) { store.set('ct-invite', params.get('invite')); history.replaceState(null, '', location.pathname + location.hash); }
 
 async function loadCircles() {
@@ -199,8 +205,11 @@ async function loadCircles() {
   S.circleId = S.circles.find(c => c.circle_id === saved)?.circle_id || S.circles[0]?.circle_id || null;
 }
 
-async function loadData() {
-  const c = S.circleId;
+// Loads the circle on screen, or with `to`, another one. The circle and its data change together at the end, so a
+// slow or failed load can never leave one circle's name over another's information.
+async function loadData(to) {
+  const c = to || S.circleId;
+  if (to) S.wanted = to;
   const [members, asks, costs, entries, updates, payments, nudges, meds, doses, turns] = await Promise.all([
     q(sb.from('members').select('*').eq('circle_id', c).order('joined_at')),
     q(sb.from('asks').select('*').eq('circle_id', c).order('created_at', { ascending: false })),
@@ -216,8 +225,17 @@ async function loadData() {
   const ids = updates.map(u => u.id);
   const reads = ids.length ? await q(sb.from('update_reads').select('*').in('update_id', ids)) : [];
   const all = await q(sb.from('members').select('user_id, display_name, status').eq('circle_id', c));
+  if (to ? S.wanted !== to : c !== S.circleId) return;   // they switched while this was loading
+  S.circleId = c;
   S.d = { members: members.filter(m => m.status === 'active'), pending: members.filter(m => m.status === 'pending'), former: members.filter(m => m.status === 'removed' && m.left_at), all, asks: asks.filter(a => !a.ended_at || a.weekly), costs, entries, updates, payments, nudges, reads, meds, doses, turns };
   if (!S.recSel || !S.d.members.concat(S.d.former).some(m => m.user_id === S.recSel)) S.recSel = S.uid;
+}
+
+async function switchCircle(id) {
+  await loadData(id);
+  if (S.circleId !== id) return;   // they picked another one meanwhile
+  store.set('ct-circle', id); S.week = 0;
+  closeSheet(); render(); $('#screen').scrollTop = 0;
 }
 
 const me = () => S.d.members.find(m => m.user_id === S.uid);
@@ -763,7 +781,11 @@ document.addEventListener('click', async e => {
     case 'pasteinvite': return sheet(`${head('Paste your invite link')}<form id="f-paste" class="card" style="padding:0;border:0"><div class="field"><label for="pl">The invite link you were sent</label><input id="pl" required autocomplete="off" placeholder="https://apheion.github.io/carry-together/?invite=…"></div><button class="btn wide">Continue</button></form>`);
     case 'signout': closeSheet(); store.set('ct-tab', null); await Push.disable(true); await sb.auth.signOut(); store.set('ct-circle', null); return;
     case 'noinvite': store.set('ct-invite', null); return boot();
-    case 'switch': store.set('ct-circle', b.dataset.id); closeSheet(); S.circleId = b.dataset.id; return act(async () => {}, 'Switched circle');
+    case 'switch':
+      if (b.dataset.id === S.circleId) return closeSheet();
+      busy(b, true);
+      try { await switchCircle(b.dataset.id); if (S.circleId === b.dataset.id) toast(`Now showing ${careFor()}`); } catch (err) { busy(b, false); fail(err); }
+      return;
     case 'log': return Sheets.log();
     case 'howto': S.tour = 'again'; return Tour.show(0);
     case 'tour': return Tour.show(+b.dataset.n);

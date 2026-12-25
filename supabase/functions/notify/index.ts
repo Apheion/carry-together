@@ -17,7 +17,7 @@ const VAPID_PUBLIC_KEY = 'BDi_IZBSCkbLnKqGQp0epOsvXnLPHbOZ5WCuLRQsJEAmqLp0OWGiE6
 const APP_URL = 'https://apheion.github.io/carry-together/';
 const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
 
-type Msg = { to: string[]; title: string; body: string; tab: string };
+type Msg = { to: string[]; title: string; body: string; tab: string; circle?: string };
 const usd = (c: number) => '$' + (c / 100).toLocaleString('en-US', { minimumFractionDigits: c % 100 ? 2 : 0, maximumFractionDigits: 2 });
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s);
 
@@ -131,7 +131,7 @@ async function fcmAccess(sa: { client_email: string; private_key: string }) {
 async function sendFcm(sa: any, token: string, m: Msg): Promise<'ok' | 'gone' | 'error'> {
   const r = await fetch(`https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`, {
     method: 'POST', headers: { Authorization: `Bearer ${await fcmAccess(sa)}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message: { token, notification: { title: m.title, body: m.body }, data: { tab: m.tab },
+    body: JSON.stringify({ message: { token, notification: { title: m.title, body: m.body }, data: { tab: m.tab, circle: m.circle || '' },
       android: { priority: 'high', notification: { icon: 'ic_stat_ct', color: '#1E6B64', tag: m.tab } } } }),
   });
   if (r.ok) return 'ok';
@@ -176,7 +176,7 @@ async function sendApns(k: { pem: string; id: string }, token: string, m: Msg): 
     const r = await fetch(`${host}/3/device/${token}`, {
       method: 'POST',
       headers: { authorization: `bearer ${await apnsToken(k)}`, 'apns-topic': APNS_TOPIC, 'apns-push-type': 'alert', 'apns-priority': '10', 'content-type': 'application/json' },
-      body: JSON.stringify({ aps: { alert: { title: m.title, body: m.body }, sound: 'default', 'thread-id': m.tab }, tab: m.tab }),
+      body: JSON.stringify({ aps: { alert: { title: m.title, body: m.body }, sound: 'default', 'thread-id': m.tab }, tab: m.tab, circle: m.circle }),
     });
     if (r.ok) return 'ok';
     const t = await r.text();
@@ -190,7 +190,7 @@ async function sendApns(k: { pem: string; id: string }, token: string, m: Msg): 
 // ---- Web Push (browser / home-screen web app) ----
 async function sendWeb(sub: string, m: Msg): Promise<'ok' | 'gone' | 'error'> {
   try {
-    await webpush.sendNotification(JSON.parse(sub), JSON.stringify({ title: m.title, body: m.body, url: `${APP_URL}#${m.tab}`, tag: m.tab }), { TTL: 86400, urgency: 'high' });
+    await webpush.sendNotification(JSON.parse(sub), JSON.stringify({ title: m.title, body: m.body, url: `${APP_URL}?circle=${m.circle}#${m.tab}`, tag: m.tab }), { TTL: 86400, urgency: 'high' });
     return 'ok';
   } catch (e: any) {
     if (e?.statusCode === 404 || e?.statusCode === 410) return 'gone';
@@ -232,6 +232,7 @@ Deno.serve(async (req) => {
 
   const { key, msg } = await compose(table, event, id, circle_id, user_id);
   if (!msg || !key || !msg.to.length) return Response.json({ sent: 0 });
+  msg.circle = circle_id;   // so tapping the alert opens the circle it's about
   const { error: dup } = await db.from('push_log').insert({ key });
   if (dup) return Response.json({ sent: 0, duplicate: true });
 

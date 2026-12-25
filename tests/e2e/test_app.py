@@ -254,6 +254,42 @@ async def t_week(pw, br):
     await d.page.click('[data-a=editask]'); await d.page.click(f'[data-day="{day(1)}"]'); await d.page.click('#f-ask button.btn:not([type=button])'); await d.toast()
     o = (await d.db_state())['asks'][0]; check('week: older ask given a day', o['on_date'] == day(1) and o['taken_by'] == 'marcus'); await d.close()
 
+async def t_refills(pw, br):
+    """Refill reminders: add, week, pick up (next one counts from that day), missed, change, remove."""
+    f = family(); base = dict(circle_id='c1', weekly=False, created_by='dana', done_at=None, created_at='2026-01-01T00:00:00Z', refill_days=30)
+    f['asks'] += [dict(base, id='r1', title='Morning pills', on_date=day(-2), taken_by='jen'), dict(base, id='r2', title='Refill 2', on_date=day(20), taken_by=None)]
+    d = await App(pw, br, me='dana', db=f).open(); p = d.page; t = await d.text()
+    ask = lambda s, **k: next(x for x in s['asks'] if all(x.get(a) == b for a, b in k.items()))
+    check('refill: a missed one shows to everyone on Home', 'Refill not picked up yet' in t and 'Morning pills' in t)
+    check('refill: one weeks away stays off Home', 'Refill 2' not in t)
+    # Dana picks up Jen's, a day ago
+    await p.click('.warm [data-a=pickup]'); check('refill: says when the next is due', '30 days later' in await d.text('#sheet'))
+    await p.fill('#pd', day(-1)); shown = await p.inner_text('#pn'); await p.click('#f-pickup button.btn'); msg = await d.toast()
+    s = await d.db_state(); n = ask(s, refill_of='r1'); o = ask(s, id='r1')
+    check('refill: next counts from the day picked up', n['on_date'] == day(29) and shown in msg, (n, shown, msg))
+    check('refill: usual person keeps the next one', n['taken_by'] == 'jen' and o['taken_by'] == 'dana' and o['picked_up_on'] == day(-1), (n, o))
+    check('refill: missed card clears', 'not picked up yet' not in await d.text())
+    # Add from the normal Add form
+    await p.click('.week .head [data-a=plan]'); await p.click('#sheet [data-a=refill]')
+    check('refill: asks to leave the medicine name out', "leave out the medicine's name" in await d.text('#sheet'))
+    await p.fill('#rt', 'Refill 3'); await p.fill('#rd', day(3)); await p.click('[data-lasts=""]'); await p.fill('#rn', '28'); await p.select_option('#rw', 'dana'); await p.click('#f-refill button.btn')
+    check('refill: added', 'Refill reminder added' in await d.toast())
+    a = ask(await d.db_state(), title='Refill 3'); check('refill: saved with day, length and person', a['on_date'] == day(3) and a['refill_days'] == 28 and a['taken_by'] == 'dana' and not a['weekly'], a)
+    row = p.locator('.week .row', has_text='Refill 3'); check('refill: on the week, and can be picked up early', await row.locator('[data-a=pickup]').count() == 1)
+    # To do list, change, remove
+    await p.click('nav [data-r=asks]'); await p.wait_for_selector('h1:text-is("To do")'); t = await d.text(); sec = t.split('Refills')[1]
+    check('refill: To do lists them apart, once each', 'Refill 2' in sec and 'nobody yet' in sec and t.count('Refill 2') == 1 and t.count('Refill 3') == 1, t)
+    await p.click('.turnb[data-id=r2]'); await p.click('#sheet [data-a=editask]'); check('refill: Change opens the refill form', await p.input_value('#rn') == '30')
+    await p.click('[data-lasts="90"]'); await p.click('#f-refill button.btn'); await d.toast(); check('refill: changed', ask(await d.db_state(), id='r2')['refill_days'] == 90)
+    await p.click('.turnb[data-id=r2]'); await p.click('#sheet [data-a=askend]'); await p.click('[data-a=endask]'); await p.wait_for_function("!document.querySelector('#screen').innerText.includes('Refill 2')")
+    s = await d.db_state(); check('refill: removing one adds no next', not [x for x in s['asks'] if x.get('refill_of') == 'r2'])
+    await p.click('nav [data-r=record]'); await p.wait_for_selector('h1:text-is("Record")'); check('refill: pickup is in the record', 'Picked up: Morning pills' in await d.text())
+    check('refill: no errors', not d.errors, d.errors); await d.close()
+    # The usual person isn't also asked "Did these happen?"; a helper can claim an open one
+    f['asks'][-1]['on_date'] = day(-1); j = await App(pw, br, me='jen', db=f).open(); t = await j.text()
+    check('refill: missed ones ask once, not twice', 'Refills not picked up yet' in t and 'Did these happen?' not in t, t)
+    await j.page.click('.warm [data-a=take]'); await j.toast(); check('refill: a helper can claim a missed one', ask(await j.db_state(), id='r2')['taken_by'] == 'jen'); await j.close()
+
 async def t_tour(pw, br):
     """Welcome screens: once per person, off for good however they're closed, back on request."""
     saved = "window.__calls.filter(c => c[1] == 'updateUser').length"
@@ -701,7 +737,7 @@ async def main():
     async with async_playwright() as pw:
         br = await pw.chromium.launch(executable_path=CHROME)
         tests = [lambda: t_reviewer(pw, br), lambda: t_drafts(pw, br), lambda: t_sign_in(pw, br, False), lambda: t_sign_in(pw, br, True), lambda: t_join_by_paste(pw, br),
-                 lambda: t_caregiver(pw, br), lambda: t_week(pw, br), lambda: t_organizers(pw, br), lambda: t_tour(pw, br), lambda: t_refresh(pw, br), lambda: t_sibling_pays(pw, br, False), lambda: t_sibling_pays(pw, br, True),
+                 lambda: t_caregiver(pw, br), lambda: t_week(pw, br), lambda: t_refills(pw, br), lambda: t_organizers(pw, br), lambda: t_tour(pw, br), lambda: t_refresh(pw, br), lambda: t_sibling_pays(pw, br, False), lambda: t_sibling_pays(pw, br, True),
                  lambda: t_claim(pw, br), lambda: t_android_extras(pw, br), lambda: t_stuck(pw, br), lambda: t_dates(pw, br), lambda: t_layout(pw, br), lambda: t_self_contained(pw, br), lambda: t_keyboard(pw, br), lambda: t_cost_split(pw, br), lambda: t_doses(pw, br), lambda: t_push(pw, br), lambda: t_former(pw, br), lambda: t_delete_account(pw, br)]
         for t in tests:
             try: await t()

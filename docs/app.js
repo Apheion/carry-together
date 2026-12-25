@@ -1,7 +1,7 @@
 import { createClient } from './vendor/supabase.js';
 import { SUPABASE_URL, SUPABASE_KEY, VAPID_PUBLIC_KEY, MEDS_FOR_EVERYONE } from './config.js';
 import { balances, sharers, hoursByMember, csv, payLink } from './ledger.js';
-import { addDays, days, occurrence, unmarked, kept, nextDate, whenText, dayName, shortDate, clockTime } from './week.js';
+import { addDays, days, occurrence, unmarked, openRefills, kept, nextDate, whenText, dayName, shortDate, clockTime } from './week.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'implicit' }
@@ -353,6 +353,7 @@ const V = {
     ${d.members.length < 2 && !d.pending.length ? `<section class="card warm"><div class="t">Invite your helpers</div><div class="m">Carry Together works once everyone helping is in. Send one link by text.</div><button class="btn amb wide" data-a="invite">Get the invite link</button></section>` : ''}
     ${Push.supported() && !Push.choice() && !Push.blocked() ? `<section class="card"><div class="t">Get notified instead of texted</div><div class="m">Hear about new asks, updates, payments and reminders from ${esc(careFor())}'s circle on this ${NATIVE ? 'phone' : 'device'}. You can turn it off in Settings.</div><div class="pair"><button class="ghost" data-a="pushlater">Not now</button><button class="btn" data-a="pushon">Turn on</button></div></section>` : ''}
     ${medsCard()}
+    ${lateRefillsCard()}
     ${unmarkedCard()}
     ${weekCard()}
     ${open.length ? `<section class="card"><div class="head"><h2>Also needs someone</h2><a class="link" href="#asks">See all</a></div>
@@ -371,7 +372,7 @@ const V = {
     <div class="pair"><button class="ghost" data-a="invite">Invite someone</button><button class="ghost" data-a="settings">Settings</button></div>`;
   },
   asks() {
-    const d = S.d, today = todayISO(), rep = d.asks.filter(a => a.weekly && !a.ended_at), open = byDay(d.asks.filter(a => !a.weekly && !a.taken_by && !a.done_at)), taken = byDay(d.asks.filter(a => !a.weekly && a.taken_by && !a.done_at));
+    const d = S.d, today = todayISO(), rep = d.asks.filter(a => a.weekly && !a.ended_at), once = d.asks.filter(a => !a.weekly && !a.refill_days && !a.done_at), open = byDay(once.filter(a => !a.taken_by)), taken = byDay(once.filter(a => a.taken_by)), refills = openRefills(d.asks);
     const row = (a, meta, btn = '') => `<div class="row"><button class="turnb" data-a="turn" data-id="${a.id}" data-date="${nextDate(a, today)}"><span class="t">${esc(a.title)}</span><span class="m">${meta}</span></button>${btn}</div>`;
     const history = a => { const k = a.on_date ? kept(a, d.turns, today) : { done: a.kept, of: a.due }; return k.of ? ` · done ${k.done} of the last ${k.of}` : ''; };
     return `<div class="top"><div class="grow"><div class="eyebrow">Caring for ${esc(careFor())}</div><h1>To do</h1></div><button class="btn" data-a="plan">Add</button></div>
@@ -380,6 +381,9 @@ const V = {
     <h2>Every week</h2>
     <div class="list">${rep.map(a => row(a, `${esc(whenOf(a) || 'Weekly')} · ${a.taken_by ? esc(nm(a.taken_by)) : '<b class="need">nobody yet</b>'}${history(a)}`,
       a.on_date ? '' : canEdit(a) ? `<button class="ghost" data-a="editask" data-id="${a.id}">Set a day</button>` : a.taken_by ? '' : `<button class="ghost" data-a="take" data-id="${a.id}">I'll do it</button>`)).join('') || '<div class="empty">Nothing weekly yet. Choose “Every week” when you add something.</div>'}</div>
+    <h2>Refills</h2>
+    <div class="list">${refills.map(a => row(a, `${a.on_date < today ? '<b class="need">Was due' : 'Due'} ${dayName(a.on_date)}, ${shortDate(a.on_date)}${a.on_date < today ? '</b>' : ''} · ${a.taken_by ? esc(nm(a.taken_by)) : '<b class="need">nobody yet</b>'}`, `<button class="ghost" data-a="pickup" data-id="${a.id}">Picked up</button>`)).join('') || '<div class="empty">Get an alert before a refill is due, and another if it gets missed.</div>'}</div>
+    <button class="ghost wide" data-a="refill">Add a refill reminder</button>
     ${taken.length ? `<h2>Someone's on it</h2><div class="list">${taken.map(a => row(a, `${esc(whenOf(a) || 'Any time')} · ${esc(nm(a.taken_by))}`, a.taken_by === S.uid && (!a.on_date || a.on_date <= today) ? `<button class="ghost" data-a="finish" data-id="${a.id}">Done</button>` : '')).join('')}</div>` : ''}`;
   },
   money() {
@@ -438,22 +442,30 @@ const weekStart = () => addDays(todayISO(), S.week * 7);
 // Open one-time asks the week card isn't already showing: no day set, later on, or a day that's gone by
 function alsoOpen() {
   const from = weekStart(), to = addDays(from, 6);
-  return byDay(S.d.asks.filter(a => !a.weekly && !a.taken_by && !a.done_at && !(a.on_date >= from && a.on_date <= to)));
+  return byDay(S.d.asks.filter(a => !a.weekly && !a.refill_days && !a.taken_by && !a.done_at && !(a.on_date >= from && a.on_date <= to)));
 }
 
 function weekCard() {
   const today = todayISO(), from = weekStart();
   const item = o => {
-    const time = o.ask.at_time ? clockTime(o.ask.at_time) + ' · ' : '', mineDue = o.who === S.uid && !o.done && o.date <= today;
-    const status = o.done ? `Done${o.who ? ' by ' + esc(o.who === S.uid ? 'you' : plain(o.who)) : ''} ✓` : o.who ? esc(nm(o.who)) : '<b class="need">Needs someone</b>';
+    const time = o.ask.at_time ? clockTime(o.ask.at_time) + ' · ' : '', refill = !!o.ask.refill_days, mineDue = o.who === S.uid && !o.done && (refill || o.date <= today);
+    const status = o.done ? `${refill ? 'Picked up' : 'Done'}${o.who ? ' by ' + esc(o.who === S.uid ? 'you' : plain(o.who)) : ''} ✓` : o.who ? esc(nm(o.who)) : '<b class="need">Needs someone</b>';
     return `<div class="row"><button class="turnb" data-a="turn" data-id="${o.ask.id}" data-date="${o.date}"><span class="t">${esc(o.ask.title)}</span><span class="m">${time}${status}</span></button>${
-      !o.who && !o.done && o.date >= today ? `<button class="ghost amb" data-a="${o.ask.weekly ? 'turn' : 'take'}" data-id="${o.ask.id}" data-date="${o.date}">I'll do it</button>` : mineDue ? `<button class="ghost" data-a="${o.ask.weekly ? 'turndone' : 'finish'}" data-id="${o.ask.id}" data-date="${o.date}">Done</button>` : `<button class="more" data-a="turn" data-id="${o.ask.id}" data-date="${o.date}" aria-label="Details of ${esc(o.ask.title)}">Details</button>`}</div>`;
+      !o.who && !o.done && o.date >= today ? `<button class="ghost amb" data-a="${o.ask.weekly ? 'turn' : 'take'}" data-id="${o.ask.id}" data-date="${o.date}">I'll do it</button>` : mineDue ? `<button class="ghost" data-a="${refill ? 'pickup' : o.ask.weekly ? 'turndone' : 'finish'}" data-id="${o.ask.id}" data-date="${o.date}">${refill ? 'Picked up' : 'Done'}</button>` : `<button class="more" data-a="turn" data-id="${o.ask.id}" data-date="${o.date}" aria-label="Details of ${esc(o.ask.title)}">Details</button>`}</div>`;
   };
   return `<section class="card week"><div class="head"><h2>Who's doing what</h2><button class="btn" data-a="plan">Add</button></div>
     <div class="m" style="padding-bottom:8px">${S.week === 0 ? 'Today and the next 6 days' : `${shortDate(from)} to ${shortDate(addDays(from, 6))}`}</div>
     ${days(S.d.asks, S.d.turns, from).map(d => `<div class="day${d.date === today ? ' today' : ''}"><div class="date"><span>${d.date === today ? 'Today' : dayName(d.date)}</span><b>${+d.date.slice(8)}</b></div><div class="grow">${d.items.map(item).join('') || (d.date < today ? '<div class="none">Nothing planned</div>' : `<button class="none" data-a="plan" data-date="${d.date}" aria-label="Add something on ${dayName(d.date, 'long')}, ${shortDate(d.date)}">Nothing planned<span aria-hidden="true">Add</span></button>`)}</div></div>`).join('')}
     <div class="pair weeknav"><button class="ghost" data-a="week" data-n="-1">Week before</button><button class="ghost" data-a="week" data-n="1">Week after</button></div>
     ${S.week ? '<button class="link" data-a="week" data-n="0" style="align-self:center">Back to today</button>' : ''}</section>`;
+}
+
+// Refills past their day. Everyone sees them, and anyone can say it's been picked up.
+function lateRefillsCard() {
+  const today = todayISO(), late = openRefills(S.d.asks).filter(a => a.on_date < today);
+  if (!late.length) return '';
+  return `<section class="card warm"><h2>${late.length > 1 ? 'Refills' : 'Refill'} not picked up yet</h2>${late.map(a => `<div class="grow"><div class="t">${esc(a.title)}</div><div class="m">Was due ${dayName(a.on_date, 'long')}, ${shortDate(a.on_date)} · ${a.taken_by ? esc(nm(a.taken_by)) : 'nobody has it'}</div></div>
+    <div class="pair">${a.taken_by ? `<button class="ghost amb" data-a="turn" data-id="${a.id}" data-date="${a.on_date}">Details</button>` : `<button class="ghost amb" data-a="take" data-id="${a.id}">I'll do it</button>`}<button class="btn amb" data-a="pickup" data-id="${a.id}">Picked up</button></div>`).join(hr)}</section>`;
 }
 
 // Your turns from the past week that nobody marked done
@@ -470,6 +482,7 @@ function recordItems(m) {
     ...d.entries.filter(e => e.user_id === m).map(e => ({ date: e.entry_date, what: e.what, meta: [e.hours ? +e.hours + (+e.hours === 1 ? ' hr' : ' hrs') : '', e.miles ? +e.miles + ' mi' : '', 'logged ' + short(e.created_at)].filter(Boolean).join(' · '), hours: e.hours, miles: e.miles, amount: '' })),
     ...d.costs.filter(c => c.paid_by === m).map(c => ({ date: c.spent_on, what: c.name, meta: usd(c.amount_cents) + ' shared cost', hours: '', miles: '', amount: (c.amount_cents / 100).toFixed(2) })),
     ...d.doses.filter(x => x.given_by === m).map(x => { const med = d.meds.find(k => k.id === x.med_id); return { date: x.due_date, what: 'Gave ' + (med?.name || 'a medication'), meta: [med?.dose, clock(x.slot) + ' dose', 'given ' + timeOf(x.given_at)].filter(Boolean).join(' · '), hours: '', miles: '', amount: '' }; }),
+    ...d.asks.filter(a => a.refill_days && a.done_at && a.taken_by === m).map(a => ({ date: a.picked_up_on || localISO(a.done_at), what: 'Picked up: ' + a.title, meta: 'Refill', hours: '', miles: '', amount: '' })),
     ...d.payments.filter(p => p.status === 'confirmed' && (p.from_user === m || p.to_user === m)).map(p => ({ date: localISO(p.confirmed_at || p.created_at), what: p.from_user === m ? 'Repaid ' + plain(p.to_user) : 'Repaid by ' + plain(p.from_user), meta: usd(p.amount_cents) + ' · ' + p.via, hours: '', miles: '', amount: ((p.from_user === m ? -1 : 1) * p.amount_cents / 100).toFixed(2) }))
   ].sort((a, b) => b.date.localeCompare(a.date));
 }
@@ -540,23 +553,47 @@ const Sheets = {
       ${a && !a.on_date && a.when_text ? `<div class="m">It says “${esc(a.when_text)}” now.</div>` : ''}
       <div class="seg" role="group" aria-label="How often"><button type="button" data-weekly="0" aria-pressed="${!S.weekly}">Just once</button><button type="button" data-weekly="1" aria-pressed="${S.weekly}">Every week</button></div>
       <div class="field"><label for="aw">Who's doing it</label><select id="aw"><option value="">Nobody yet, ask the circle</option>${[me(), ...others()].map(m => `<option value="${m.user_id}"${m.user_id === who ? ' selected' : ''}>${m.user_id === S.uid ? 'Me' : esc(m.display_name)}</option>`).join('')}</select></div>
+      <div class="pair">${cancel}<button class="btn">${a ? 'Save' : 'Add'}</button></div>
+      ${a ? '' : '<button type="button" class="link" data-a="refill" style="align-self:center">Is it a refill? Set a refill reminder</button>'}</form>`);
+  },
+  // A refill: when it's due and how long each one lasts. No medicine details on purpose.
+  refill(a = null) {
+    const n = a?.refill_days || 30, other = ![30, 60, 90].includes(n), who = a?.taken_by || '';
+    const quiet = Push.supported() && Push.status() !== 'on';
+    sheet(`${head(a ? 'Change this refill' : 'Refill reminder')}<form id="f-refill" class="card" style="padding:0;border:0" data-id="${a?.id || ''}">
+      ${field('rt', 'What to call it', `required maxlength="60" value="${esc(a?.title || '')}" placeholder="e.g. Refill 1 or Morning pills"`)}
+      <div class="m">Please leave out the medicine's name.</div>
+      ${field('rd', 'Pick it up by', `type="date" required value="${a?.on_date || ''}"`)}
+      <div class="field"><label>How long does each refill last?</label><div class="chips" role="group" aria-label="How long each refill lasts">${[[30, '30 days'], [60, '60 days'], [90, '90 days'], ['', 'Other']].map(([v, l]) => `<button type="button" data-lasts="${v}" aria-pressed="${v === '' ? other : v === n}">${l}</button>`).join('')}</div>
+        <input id="rn" type="number" inputmode="numeric" min="1" max="365" step="1" required aria-label="Number of days" value="${n}"${other ? '' : ' hidden'}></div>
+      <div class="field"><label for="rw">Who picks it up</label><select id="rw"><option value="">Nobody yet, ask the circle</option>${[me(), ...others()].map(m => `<option value="${m.user_id}"${m.user_id === who ? ' selected' : ''}>${m.user_id === S.uid ? 'Me' : esc(m.display_name)}</option>`).join('')}</select></div>
+      <div class="m">An alert goes out 3 days before. If the day passes and it isn't picked up, everyone gets one. Alerts only reach people who have notifications turned on${quiet ? ", and they're off on this " + (NATIVE ? 'phone' : 'device') + '. You can turn them on in Settings' : ''}.</div>
       <div class="pair">${cancel}<button class="btn">${a ? 'Save' : 'Add'}</button></div></form>`);
+  },
+  // Confirms the day, since the next alert counts from it
+  pickup(a) {
+    const today = todayISO();
+    sheet(`${head('Picked it up?')}<form id="f-pickup" class="card" style="padding:0;border:0" data-id="${a.id}"><div class="t">${esc(a.title)}</div>
+      ${field('pd', 'What day?', `type="date" required value="${today}" max="${today}"`)}
+      <div class="m">The next one will be due <b id="pn">${whenText(addDays(today, a.refill_days))}</b>, ${a.refill_days} ${a.refill_days === 1 ? 'day' : 'days'} later.</div>
+      <div class="pair">${cancel}<button class="btn">Yes, picked up</button></div></form>`);
   },
   // One thing on one day: who has it, and what you can do about it
   turn(a, date) {
     const today = todayISO(), o = date && occurrence(a, S.d.turns, date), wk = a.weekly && a.on_date, d = `data-id="${a.id}" data-date="${date}"`;
     const person = o ? o.who : a.taken_by, done = o ? o.done : !!a.done_at, day = date ? dayName(date, 'long') : '';
-    const mine = person === S.uid, open = !person && !done, free = open && !(date && date < today);
+    const mine = person === S.uid, rf = a.refill_days, open = !person && !done, free = open && (rf || !(date && date < today));
     const acts = [
       free && wk && `<button class="btn wide" data-a="takeone" ${d}>I'll do it on ${dayName(date)}, ${shortDate(date)}</button>`,
       free && wk && !a.taken_by && `<button class="ghost wide" data-a="takeall" ${d}>I'll do it every ${day}</button>`,
       free && !wk && `<button class="btn wide" data-a="take" ${d}>I'll do it</button>`,
-      mine && !done && (!date || date <= today) && `<button class="btn wide" data-a="${wk ? 'turndone' : a.weekly ? 'kept' : 'finish'}" ${d}>Done</button>`,
+      rf && !done && `<button class="${free ? 'ghost' : 'btn'} wide" data-a="pickup" ${d}>Picked up</button>`,
+      !rf && mine && !done && (!date || date <= today) && `<button class="btn wide" data-a="${wk ? 'turndone' : a.weekly ? 'kept' : 'finish'}" ${d}>Done</button>`,
       person && !done && (mine || isOrganizer()) && (wk || !a.weekly) && `<button class="ghost wide" data-a="${wk ? 'drop' : 'droponce'}" ${d}>${(mine ? "I can't make it" : esc(plain(person)) + " can't make it") + (date ? ` on ${dayName(date)}, ${shortDate(date)}` : '')}</button>`,
       wk && a.taken_by === S.uid && `<button class="link" data-a="dropall" ${d} style="align-self:center">I can't do ${day}s any more</button>`
     ].filter(Boolean).join('');
-    const when = !date ? whenOf(a) || 'Any time' : `${day}, ${shortDate(date)}${a.at_time ? ', ' + clockTime(a.at_time) : ''}${wk ? ' · every week' : ''}`;
-    sheet(`${head(esc(a.title))}<div class="grow"><div class="t">${done ? `Done${person ? ' by ' + esc(mine ? 'you' : plain(person)) : ''}` : person ? (mine ? "You're doing this" : `${esc(plain(person))} is doing this`) : 'Nobody has this yet'}</div><div class="m">${esc(when)}</div><div class="m">Added by ${esc(a.created_by === S.uid ? 'you' : plain(a.created_by))}</div></div>
+    const when = !date ? whenOf(a) || 'Any time' : `${day}, ${shortDate(date)}${a.at_time ? ', ' + clockTime(a.at_time) : ''}${wk ? ' · every week' : ''}${rf ? ` · each one lasts ${rf} ${rf === 1 ? 'day' : 'days'}` : ''}`;
+    sheet(`${head(esc(a.title))}<div class="grow"><div class="t">${done ? `${rf ? 'Picked up' : 'Done'}${person ? ' by ' + esc(mine ? 'you' : plain(person)) : ''}` : person ? (mine ? "You're doing this" : `${esc(plain(person))} is doing this`) : 'Nobody has this yet'}</div><div class="m">${esc(when)}</div><div class="m">Added by ${esc(a.created_by === S.uid ? 'you' : plain(a.created_by))}</div></div>
       ${acts}
       ${canEdit(a) && !a.done_at && !a.ended_at ? `<div class="pair"><button class="link" style="justify-content:center" data-a="editask" ${d}>Change</button><button class="link" style="justify-content:center;color:var(--amber)" data-a="askend" ${d}>Remove for everyone</button></div>` : ''}
       <button class="ghost wide" style="border-color:var(--line);color:var(--ink)" data-a="close">Close</button>`);
@@ -690,6 +727,13 @@ document.addEventListener('click', async e => {
     if (!v) $('#ah').value = '';
     return;
   }
+  const la = e.target.closest('[data-lasts]');
+  if (la) {
+    const v = la.dataset.lasts, inp = $('#rn');
+    document.querySelectorAll('[data-lasts]').forEach(x => x.setAttribute('aria-pressed', x === la));
+    inp.hidden = !!v; inp.value = v; if (!v) inp.focus();
+    return;
+  }
   const rc = e.target.closest('[data-rec]'); if (rc) { S.recSel = rc.dataset.rec; render(); return; }
   const b = e.target.closest('[data-a]'); if (!b) return;
   const a = b.dataset.a, ask = S.d?.asks.find(x => x.id === b.dataset.id);
@@ -723,8 +767,10 @@ document.addEventListener('click', async e => {
       try { ok = await Push.enable(true); } catch (err) { return fail(err); }
       render(); return toast(ok ? 'Notifications are on' : 'Notifications are off. You can turn them on in Settings.');
     }
+    case 'refill': return Sheets.refill();
+    case 'pickup': return Sheets.pickup(ask);
     case 'plan': return Sheets.ask(null, b.dataset.date || '');
-    case 'editask': return Sheets.ask(ask);
+    case 'editask': return ask.refill_days ? Sheets.refill(ask) : Sheets.ask(ask);
     case 'turn': return Sheets.turn(ask, b.dataset.date || '');
     case 'week': { S.week = +b.dataset.n ? Math.max(-8, Math.min(26, S.week + +b.dataset.n)) : 0; const y = $('#screen').scrollTop; render(); $('#screen').scrollTop = y; $(`[data-a=week][data-n="${b.dataset.n}"]`)?.focus(); return; }
     case 'turndone': return Sheets.log(ask.title, ask.id, 'turn', b.dataset.date);
@@ -755,7 +801,7 @@ document.addEventListener('click', async e => {
       return;
     }
     case 'askend':
-      return sheet(`<h2 id="sheet-title">Remove “${esc(ask.title)}”${ask.weekly ? ' every week' : ''}?</h2><p style="margin:0" class="m">${ask.weekly ? 'It comes off the week from today on. Weeks already done stay.' : 'It comes off the week for everyone.'}</p><div class="pair"><button class="ghost" data-a="close">Cancel</button><button class="btn amb" data-a="endask" data-id="${ask.id}">Remove</button></div>`);
+      return sheet(`<h2 id="sheet-title">Remove “${esc(ask.title)}”${ask.weekly ? ' every week' : ''}?</h2><p style="margin:0" class="m">${ask.weekly ? 'It comes off the week from today on. Weeks already done stay.' : ask.refill_days ? 'The alerts stop, and no more refills are added after it.' : 'It comes off the week for everyone.'}</p><div class="pair"><button class="ghost" data-a="close">Cancel</button><button class="btn amb" data-a="endask" data-id="${ask.id}">Remove</button></div>`);
     case 'endask':
       closeSheet();
       return act(() => q(sb.from('asks').update({ ended_at: new Date().toISOString() }).eq('id', ask.id)), 'Removed');
@@ -864,6 +910,11 @@ document.addEventListener('click', async e => {
   }
 });
 
+document.addEventListener('change', e => {
+  if (e.target.id !== 'pd' || !e.target.value) return;
+  const a = S.d.asks.find(x => x.id === e.target.form.dataset.id); if (a) $('#pn').textContent = whenText(addDays(e.target.value, a.refill_days));
+});
+
 document.addEventListener('submit', async e => {
   e.preventDefault();
   const f = e.target, btn = f.querySelector('button:not([type=button])');
@@ -930,6 +981,20 @@ document.addEventListener('submit', async e => {
       toast(taker ? 'Added to the week' : 'Added. Your circle can see it needs someone.');
       if (!taker && others().length) offerShare('Added to the week', `Can someone help with ${careFor()}? ${title}${when ? ' (' + when + ')' : ''}. Claim it in Carry Together: ${appUrl()}#home`);
       return;
+    }
+    if (f.id === 'f-refill') {
+      const old = S.d.asks.find(x => x.id === f.dataset.id), date = $('#rd').value, taker = $('#rw').value || null, title = $('#rt').value.trim();
+      const row = { title, on_date: date, refill_days: +$('#rn').value, when_text: whenText(date), weekly: false, taken_by: taker };
+      if (old) await q(sb.from('asks').update(row).eq('id', old.id));
+      else await q(sb.from('asks').insert({ circle_id: S.circleId, created_by: S.uid, ...row }));
+      closeSheet(); return act(async () => {}, old ? 'Saved' : 'Refill reminder added');
+    }
+    if (f.id === 'f-pickup') {
+      const old = S.d.asks.find(x => x.id === f.dataset.id), day = $('#pd').value;
+      // The database adds the next one, due refill_days after this day
+      const r = await q(sb.from('asks').update({ done_at: new Date().toISOString(), picked_up_on: day, taken_by: S.uid }).eq('id', old.id).is('done_at', null).select());
+      closeSheet();
+      return act(async () => {}, r.length ? `Next one is due ${whenText(addDays(day, old.refill_days))}` : 'Someone already marked that one picked up');
     }
     if (f.id === 'f-log') {
       // Mark the turn done first: it's safe to repeat if saving the time fails

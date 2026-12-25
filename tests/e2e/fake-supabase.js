@@ -49,7 +49,11 @@ function builder(table) {
       return { data: gone, error: null };
     }
     if (op === 'update') {
-      out.forEach(r => { Object.assign(r, payload); if (table === 'payments' && payload.status === 'confirmed') r.confirmed_at = now(); });
+      out.forEach(r => { const was = { ...r }; Object.assign(r, payload);
+        if (table === 'asks' && !was.done_at && r.done_at && r.refill_days && !r.ended_at) {   // mirrors migration 0011's next_refill()
+          const due = new Date(Date.parse((r.picked_up_on || r.done_at.slice(0, 10)) + 'T12:00:00Z') + r.refill_days * 864e5).toISOString().slice(0, 10);
+          T.push({ id: uid(), circle_id: r.circle_id, title: r.title, on_date: due, weekly: false, created_by: r.created_by, taken_by: was.taken_by, refill_days: r.refill_days, refill_of: r.id, done_at: null, created_at: now() });
+        } if (table === 'payments' && payload.status === 'confirmed') r.confirmed_at = now(); });
       return { data: out, error: null };
     }
     if (op === 'upsert') { const p = payload; if (!T.some(r => r.update_id === p.update_id && r.user_id === p.user_id)) T.push({ ...p }); return { data: [p], error: null }; }

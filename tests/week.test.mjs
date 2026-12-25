@@ -1,4 +1,4 @@
-import { addDays, days, occurrence, unmarked, kept, nextDate, whenText } from '../docs/week.js';
+import { addDays, days, occurrence, unmarked, kept, nextDate, whenText, openRefills } from '../docs/week.js';
 import assert from 'node:assert/strict';
 const T = '2026-12-22';   // a Tuesday
 const wk = { id: 'w', title: 'Visit', weekly: true, on_date: '2026-12-01', at_time: '09:00', taken_by: 'n', taken_from: '2026-12-01' };
@@ -29,4 +29,8 @@ assert.equal(occurrence({ ...wk, on_date: '2026-12-23' }, [{ ask_id: 'w', on_dat
 assert.equal(nextDate(wk, T), T); assert.equal(nextDate(wk, '2026-12-23'), '2026-12-29');
 assert.equal(whenText('2026-12-24', '14:30', false), 'Thu, Dec 24, 2:30 pm');
 assert.equal(whenText('2026-12-24', null, true), 'Thursdays');
+// A missed refill isn't in "Did these happen?" (it has its own card), and picked-up or removed ones aren't open
+const rf = { ...one, id: 'r', refill_days: 30, on_date: '2026-12-20', taken_by: 'n' };
+assert.equal(unmarked([rf], [], 'n', T).length, 0); assert.equal(unmarked([{ ...rf, refill_days: null }], [], 'n', T).length, 1);
+assert.deepEqual(openRefills([one, rf, { ...rf, id: 's', on_date: '2026-12-01' }, { ...rf, id: 'd', done_at: 'x' }, { ...rf, id: 'e', ended_at: 'x' }]).map(a => a.id), ['s', 'r']);
 console.log('week math ok');

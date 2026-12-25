@@ -42,6 +42,7 @@ async function compose(table: string, event: string, id: string | null, circle: 
 
   if (table === 'asks' && event === 'insert') {
     const a = await get('asks'); if (!a) return { key: '', msg: null };
+    if (a.refill_days) a.title = 'Pick up a refill';   // a refill's label stays off lock screens
     if (a.taken_by)   // added to the week with someone already on it
       return { key: `asks:${id}`, msg: { to: everyoneBut(a.created_by), tab: 'home',
         title: `New on ${C.careFor}'s week`, body: `${C.name(a.taken_by)}: ${clip(a.title, 120)}` + (a.when_text ? ` (${a.when_text})` : '') } };
@@ -56,7 +57,23 @@ async function compose(table: string, event: string, id: string | null, circle: 
     const who = g.person ? C.name(g.person) : 'Someone';   // name first: phones cut long titles
     const title = !g.on_date ? `${who} can't make it` : g.every_week ? `${who} can't do ${day({ weekday: 'long' })}s any more` : `${who} can't make it ${day({ weekday: 'short', month: 'short', day: 'numeric' })}`;
     return { key: `gaps:${id}`, msg: { to: everyoneBut(g.by_user), tab: 'home',
-      title, body: `${clip(a.title, 100)} needs someone. Can you help with ${C.careFor}?` } };
+      title, body: `${a.refill_days ? 'Picking up a refill' : clip(a.title, 100)} needs someone. Can you help with ${C.careFor}?` } };
+  }
+  if (table === 'refill_alerts' && event === 'insert') {   // due soon, or missed (check_refills in migration 0011)
+    const r = await get('refill_alerts'); if (!r) return { key: '', msg: null };
+    const { data: a } = await db.from('asks').select('*').eq('id', r.ask_id).eq('circle_id', circle).single();
+    if (!a || a.done_at || a.ended_at || a.on_date !== r.on_date) return { key: '', msg: null };   // picked up, removed or moved since
+    const day = new Date(r.on_date + 'T12:00:00Z').toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' });
+    const everyone = C.active.map((m) => m.user_id), key = `refill_alerts:${id}`;
+    if (r.kind === 'late')
+      return { key, msg: { to: everyone, tab: 'home', title: `Refill not picked up yet`,
+        body: `It was due ${day} for ${C.careFor}. ${a.taken_by ? `${C.name(a.taken_by)} has it. ` : 'Nobody has it. '}Open Carry Together if you can help or it's done.` } };
+    // The person doing it hears first. If they have no device with notifications on, everyone does.
+    const { data: devices } = a.taken_by ? await db.from('push_subs').select('id').eq('user_id', a.taken_by).limit(1) : { data: [] };
+    if (a.taken_by && devices?.length)
+      return { key, msg: { to: [a.taken_by], tab: 'home', title: `Refill due ${day}`, body: `You're picking this one up for ${C.careFor}. Open Carry Together once you have it.` } };
+    return { key, msg: { to: everyone, tab: 'home', title: `Refill due ${day}`,
+      body: a.taken_by ? `${C.name(a.taken_by)} is picking it up for ${C.careFor}, but doesn't get alerts. Can you remind them?` : `Nobody has this one for ${C.careFor} yet. Can you pick it up?` } };
   }
   if (table === 'updates' && event === 'insert') {
     const u = await get('updates'); if (!u) return { key: '', msg: null };

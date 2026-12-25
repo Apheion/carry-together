@@ -2,7 +2,7 @@
 //
 // ask:  { id, title, on_date, at_time, weekly, taken_by, taken_from, done_at, ended_at }
 //       on_date is the day (or the first day, if it repeats weekly). taken_by is who does it; for a weekly ask
-//       that's the usual person, from taken_from on.
+//       that's the usual person, from taken_from on. refill_days marks a refill (see migration 0011).
 // turn: { ask_id, on_date, user_id, done_at }  one week of a weekly ask that differs from usual or is done.
 //       user_id null means the usual person can't make it and nobody has picked it up.
 
@@ -44,9 +44,9 @@ export function days(asks, turns, from, n = 7) {
   });
 }
 
-// This person's turns from the past week that nobody marked done
+// This person's turns from the past week that nobody marked done (missed refills have their own card)
 export const unmarked = (asks, turns, uid, today) =>
-  days(asks, turns, addDays(today, -7)).flatMap(d => d.items).filter(o => o.who === uid && !o.done);
+  days(asks, turns, addDays(today, -7)).flatMap(d => d.items).filter(o => o.who === uid && !o.done && !o.ask.refill_days);
 
 // How a weekly ask has gone: weeks done out of the last 8 that have come due (today counts once it's done)
 export function kept(ask, turns, today) {
@@ -65,3 +65,6 @@ export function nextDate(ask, today) {
   if (!ask.on_date || !ask.weekly || ask.on_date >= today) return ask.on_date || '';
   return addDays(today, (7 - daysBetween(ask.on_date, today) % 7) % 7);
 }
+
+// Refills nobody has marked picked up, soonest first
+export const openRefills = asks => asks.filter(a => a.refill_days && !a.done_at && !a.ended_at).sort((a, b) => a.on_date.localeCompare(b.on_date) || a.title.localeCompare(b.title));

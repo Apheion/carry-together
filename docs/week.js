@@ -17,7 +17,7 @@ export const clockTime = t => { const [h, m] = t.split(':').map(Number); return 
 // "Thu, Dec 24, 2:30 pm", "Thursdays, 2:30 pm" or "Every other Thursday, 2:30 pm"
 export function whenText(date, time, weekly, everyWeeks = 1) {
   if (!date) return '';
-  return (weekly ? (everyWeeks === 2 ? 'Every other ' + dayName(date, 'long') : dayName(date, 'long') + 's') : `${dayName(date)}, ${shortDate(date)}`) + (time ? ', ' + clockTime(time) : '');
+  return (weekly ? (everyWeeks === 2 ? 'Every other ' + dayName(date, 'long') : 'Every ' + dayName(date, 'long')) : `${dayName(date)}, ${shortDate(date)}`) + (time ? ', ' + clockTime(time) : '');
 }
 
 const endedOn = ask => ask.ended_at ? toISO(new Date(ask.ended_at)) : null;

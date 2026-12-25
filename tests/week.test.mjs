@@ -28,7 +28,7 @@ assert.equal(occurrence({ ...one, ended_at: stopped.ended_at }, [], '2026-12-24'
 assert.equal(occurrence({ ...wk, on_date: '2026-12-23' }, [{ ask_id: 'w', on_date: T, user_id: 'n', done_at: 'x' }], T).done, true);
 assert.equal(nextDate(wk, T), T); assert.equal(nextDate(wk, '2026-12-23'), '2026-12-29');
 assert.equal(whenText('2026-12-24', '14:30', false), 'Thu, Dec 24, 2:30 pm');
-assert.equal(whenText('2026-12-24', null, true), 'Thursdays');
+assert.equal(whenText('2026-12-24', null, true), 'Every Thursday');
 // A missed refill isn't in "Did these happen?" (it has its own card), and picked-up or removed ones aren't open
 const rf = { ...one, id: 'r', refill_days: 30, on_date: '2026-12-20', taken_by: 'n' };
 assert.equal(unmarked([rf], [], 'n', T).length, 0); assert.equal(unmarked([{ ...rf, refill_days: null }], [], 'n', T).length, 1);

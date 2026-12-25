@@ -47,10 +47,10 @@ async function compose(table: string, event: string, id: string | null, circle: 
     if (a.refill_days) a.title = 'Pick up a refill';   // a refill's label stays off lock screens
     if (a.taken_by)   // added to the week with someone already on it
       return { key: `asks:${id}`, msg: { to: everyoneBut(a.created_by), tab: 'home',
-        title: `New on ${poss(C.careFor)} week`, body: `${C.name(a.taken_by)}: ${clip(a.title, 120)}` + (a.when_text ? ` (${a.when_text})` : ''),
-        mine: { user: a.taken_by, title: `${C.name(a.created_by)} put you down`, body: `${clip(a.title, 100)}${a.when_text ? ` (${a.when_text})` : ''}, for ${C.careFor}` } } };
+        title: `${C.name(a.taken_by)} has a new task`, body: `${clip(a.title, 100)}${a.when_text ? ` (${a.when_text})` : ''}, for ${C.careFor}`,
+        mine: { user: a.taken_by, title: `${C.name(a.created_by)} gave you a task`, body: `${clip(a.title, 100)}${a.when_text ? ` (${a.when_text})` : ''}, for ${C.careFor}` } } };
     return { key: `asks:${id}`, msg: { to: everyoneBut(a.created_by), tab: 'asks',
-      title: `${C.careFor}: ${C.name(a.created_by)} needs help`, body: clip(a.title, 120) + (a.when_text ? ` (${a.when_text})` : '') } };
+      title: `${C.name(a.created_by)} added a task that needs someone`, body: `${clip(a.title, 100)}${a.when_text ? ` (${a.when_text})` : ''}, for ${C.careFor}` } };
   }
   if (table === 'gaps' && event === 'insert') {   // someone can't make their turn
     const g = await get('gaps'); if (!g) return { key: '', msg: null };
@@ -59,6 +59,11 @@ async function compose(table: string, event: string, id: string | null, circle: 
     const day = (o: Intl.DateTimeFormatOptions) => new Date(g.on_date + 'T12:00:00Z').toLocaleDateString('en-US', { timeZone: 'UTC', ...o });
     const who = g.person ? C.name(g.person) : 'Someone';   // name first: phones cut long titles
     const title = !g.on_date ? `${who} can't make it` : g.every_week ? `${who} can't do ${day({ weekday: 'long' })}s any more` : `${who} can't make it ${day({ weekday: 'short', month: 'short', day: 'numeric' })}`;
+    if (g.person && g.person !== g.by_user) {   // an organizer took them off it: don't say they can't make it
+      const on = !g.on_date ? '' : g.every_week ? day({ weekday: 'long' }) + 's' : day({ weekday: 'short', month: 'short', day: 'numeric' }), what = a.refill_days ? 'Picking up a refill' : clip(a.title, 100);
+      return { key: `gaps:${id}`, msg: { to: everyoneBut(g.by_user), tab: 'home', title: on ? `Someone is needed ${on}` : 'Someone is needed', body: `${what}, for ${C.careFor}. ${C.name(g.by_user)} took ${who} off it.`,
+        mine: { user: g.person, title: `${C.name(g.by_user)} took you off ${on || 'this'}`, body: `${what}, for ${C.careFor}` } } };
+    }
     return { key: `gaps:${id}`, msg: { to: everyoneBut(g.by_user), tab: 'home',
       title, body: `${a.refill_days ? 'Picking up a refill' : clip(a.title, 100)} needs someone. Can you help with ${C.careFor}?` } };
   }
@@ -74,13 +79,13 @@ async function compose(table: string, event: string, id: string | null, circle: 
     const what = a ? (a.refill_days ? 'Pick up a refill' : clip(a.title, 100)) : '', body = `${what}, for ${C.careFor}`;
     let title = '', text = body, tab = 'home', mine: { title: string; body: string } | null = null;   // mine: what the person it's about reads
     switch (t.kind) {
-      case 'taken': title = self ? `${who} will do it${sp}` : `${by} put ${who} down${forOn}`; mine = { title: `${by} put you down${forOn}`, body }; break;
+      case 'taken': title = self ? `${who} will do it${sp}` : `${who} has a new task${forOn}`; mine = { title: `${by} gave you a task${forOn}`, body }; break;
       case 'done': title = a.refill_days ? `${by} picked up the refill` : `${by} marked it done${sp}`; if (a.refill_days) text = `For ${C.careFor}. The next one is on the calendar.`; break;
-      case 'changed': title = `${by} made a change`; text = `${what}${a.when_text ? ` (${a.when_text})` : ''}, for ${C.careFor}`; break;
-      case 'freed': title = `This needs someone${sp}`; text = `${body}. ${by} took ${self ? 'themselves' : who} off it.`; mine = { title: `${by} took you off this${sp}`, body }; break;
-      case 'missed': if (!C.active.some((m) => m.user_id === t.person)) return { key: '', msg: null };   // they left the circle
-        title = `It didn't happen${sp}`; break;
-      case 'ended': title = `${by} took this off the week`; break;
+      case 'changed': title = `${by} changed a task`; text = `${what}${a.when_text ? ` (${a.when_text})` : ''}, for ${C.careFor}`; break;
+      case 'freed': title = `Someone is needed${sp}`; text = `${body}. ${by} took ${self ? 'themselves' : who} off it.`; mine = { title: `${by} took you off this${sp}`, body }; break;
+      case 'missed': if (a.refill_days || !C.active.some((m) => m.user_id === t.person)) return { key: '', msg: null };   // they left the circle, or it's a refill (that has its own alerts)
+        title = `${by} marked this not done${on ? ', ' + on : ''}`; break;
+      case 'ended': title = `${by} deleted a task`; break;
       case 'dose': title = `${by} gave a dose`; text = `The ${clock(t.detail)} one, for ${C.careFor}`; break;   // medicine names stay off lock screens
       case 'dose_undone': title = `${by} undid a dose`; text = `The ${clock(t.detail)} one for ${C.careFor} is not marked given.`; break;
       case 'med': title = `${by} added a medicine`; text = `For ${C.careFor}. Open Carry Together to see it.`; break;
@@ -89,9 +94,9 @@ async function compose(table: string, event: string, id: string | null, circle: 
       case 'joined': title = `${who} joined ${poss(C.careFor)} circle`; text = `${by} approved them.`; mine = { title: `You're in ${poss(C.careFor)} circle`, body: 'Open Carry Together to see what needs help.' }; break;
       case 'declined': title = `${by} declined a request to join`; text = `${poss(C.careFor)} circle hasn't changed.`; break;
       case 'left': title = who === 'Former member' ? `Someone left ${poss(C.careFor)} circle` : self ? `${who} left ${poss(C.careFor)} circle` : `${by} removed ${who} from ${poss(C.careFor)} circle`;
-        text = 'Anything they had coming up needs someone now.'; break;
+        text = 'Their tasks need someone now.'; break;
       case 'organizer': title = `${who} is now an organizer`; text = `Of ${poss(C.careFor)} circle.`; mine = { title: `You're now an organizer`, body: `Of ${poss(C.careFor)} circle. You can approve people and choose who shares costs.` }; break;
-      case 'helper': title = `${who} is no longer an organizer`; text = `They're still a helper in ${poss(C.careFor)} circle.`; break;
+      case 'helper': title = `${who} is no longer an organizer`; text = `They're still a member of ${poss(C.careFor)} circle.`; break;
       case 'costs_on': title = `${who} now shares costs`; text = `In ${poss(C.careFor)} circle.`; mine = { title: 'You now share costs', body: text }; tab = 'money'; break;
       case 'costs_off': title = `${who} no longer shares costs`; text = `In ${poss(C.careFor)} circle.`; mine = { title: 'You no longer share costs', body: text }; tab = 'money'; break;
       default: return { key: '', msg: null };
@@ -123,7 +128,7 @@ async function compose(table: string, event: string, id: string | null, circle: 
   if (table === 'nudges' && event === 'insert') {
     const n = await get('nudges'); if (!n) return { key: '', msg: null };
     return { key: `nudges:${id}`, msg: { to: [n.to_user], tab: 'money',
-      title: `Reminder from ${C.name(n.from_user)}`, body: `Your share of ${poss(C.careFor)} costs is waiting. Open Money to pay.` } };
+      title: `Reminder from ${C.name(n.from_user)}`, body: `Your share of ${poss(C.careFor)} costs is ready to pay. Open Money to see it.` } };
   }
   if (table === 'payments') {
     const p = await get('payments'); if (!p) return { key: '', msg: null };

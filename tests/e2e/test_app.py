@@ -88,9 +88,9 @@ async def t_join_by_paste(pw, br):
 async def t_caregiver(pw, br):
     a = await App(pw, br, me='dana', db=family()).open()
     p = a.page; home = await a.text()
-    for s in ['This week', "Who's doing what", 'Drive Mom to cardiology', 'Time with Mom', 'Latest update', 'Seen by Marcus']:
+    for s in ['This week', "Who's doing what", 'Drive Mom to cardiology', 'Latest update', 'Seen by Marcus']:
         check(f'home shows "{s}"', s in home)
-    check('home balance: Marcus owes Dana', 'Marcus owes you' in home, home)
+    check('home balance: Marcus owes Dana', "Marcus' share to you" in home, home)
     # post an ask
     await p.click('a[href="#asks"]'); await p.click('[data-a=plan]'); await p.wait_for_selector('#f-ask')
     await p.fill('#at', 'Sit with Mom Friday evening'); await p.click('[data-day=pick]'); await p.fill('#ad', day(3)); await p.select_option('#ah', '18:00'); await p.click('#f-ask button.btn')
@@ -132,7 +132,7 @@ async def t_sibling_pays(pw, br, native):
     db = family()
     a = await App(pw, br, me='marcus', db=db, native=native).open()
     p = a.page
-    check(f'{tag} sibling: home shows what they owe', 'You owe Dana' in await a.text())
+    check(f'{tag} sibling: home shows what they owe', 'Your share to Dana' in await a.text())
     await p.click('nav a[href="#money"]'); await p.click('[data-a=pay]')
     v = p.locator('#sheet a[data-via="Venmo"]')
     href = await v.get_attribute('href')
@@ -165,13 +165,24 @@ async def t_claim(pw, br):
     a = await App(pw, br, me='jen', db=family()).open()
     p = a.page
     await p.click('[data-a=take][data-id=a1]')
-    check('sibling claims ask', "You're on it" in await a.toast())
+    check('sibling claims ask', "You're doing it" in await a.toast())
     st = await a.db_state()
     check('ask now taken by Jen', next(x for x in st['asks'] if x['id'] == 'a1')['taken_by'] == 'jen')
     await a.close()
 
 def day(n):
     return (date.today() + timedelta(days=n)).isoformat()
+
+async def t_words(pw, br):
+    """One word per idea: the wording review of Dec 25, 2026."""
+    src = (DOCS / 'app.js').read_text()
+    for w in ["can't make it on Thu", 'You owe', 'friendly reminder', 'Claim it', "'Helper", 'Medicaid', 'asked by', 'Remove for everyone', 'trustworthy', 'Nobody has this', 'cost split']:
+        check(f'words: "{w}" is gone', w not in src)
+    a = await App(pw, br, me='dana', db=family()).open(); p = a.page
+    check('words: the hours comparison is off Home', 'Time spent helping' not in await a.text())
+    await p.click('nav [data-r=record]'); await p.wait_for_selector('h1:text-is("Record")'); check('words: and on Record', 'Time spent helping' in await a.text())
+    check('words: no errors', not a.errors, a.errors); await a.close()
+
 
 async def t_week(pw, br):
     """The shared week: real days, claiming one week or all, giving one up, done and missed."""
@@ -180,9 +191,9 @@ async def t_week(pw, br):
     check('week: seven days shown', await p.locator('.week .day').count() == 7)
     check('week: open ask says it needs someone', 'Needs someone' in await p.inner_text(item('a1', 2)))
     check('week: weekly turn shows who has it, with the time', '5:00 pm' in await p.inner_text(item('a3', 4)) and 'Marcus' in await p.inner_text(item('a3', 4)))
-    check('week: ask with no day is listed apart', 'Pick up prescriptions' in (await a.text()).split('Also needs someone')[1])
+    check('week: ask with no day is listed apart', 'Pick up prescriptions' in (await a.text()).split('Other tasks that need someone')[1])
     # Jen can't make this week's call: only that day opens up
-    await p.click(item('a4', 1)); check('week: detail names me', "You're doing this" in await a.text('#sheet'))
+    await p.click(item('a4', 1)); check('week: detail names me', "You're doing it" in await a.text('#sheet'))
     check('week: a future turn has no Done button', await p.locator('#sheet [data-a=turndone]').count() == 0)
     await p.click('#sheet [data-a=drop]'); await p.wait_for_selector('#sheet [data-a=sharelink]')
     check('week: giving one up offers to text the circle', 'cover for me' in await p.get_attribute('#sheet [data-a=sharelink]', 'data-text'))
@@ -197,7 +208,7 @@ async def t_week(pw, br):
     # Marcus covers just that one
     m = await App(pw, br, me='marcus', db=st).open(); p = m.page
     await p.click('.week .ghost[data-id=a4]'); check('week: no "every week" offer while Jen has it', await p.locator('#sheet [data-a=takeall]').count() == 0)
-    await p.click('#sheet [data-a=takeone]'); check('week: took one', "You're on it" in await m.toast())
+    await p.click('#sheet [data-a=takeone]'); check('week: took one', "You're doing it" in await m.toast())
     s = await m.db_state(); check('week: Jen keeps the weekly spot', next(x for x in s['asks'] if x['id'] == 'a4')['taken_by'] == 'jen')
     check('week: only that day is Marcus', [t['user_id'] for t in s['turns'] if t['ask_id'] == 'a4' and t['on_date'] == day(1)] == ['marcus'])
     await p.click('nav a[href="#asks"]'); await p.wait_for_function("document.querySelector('#screen h1')?.innerText === 'To do'")
@@ -212,9 +223,20 @@ async def t_week(pw, br):
     await p.fill('#at', 'Groceries'); await p.click('#f-ask [data-every="1"]'); await p.select_option('#aw', 'jen'); await p.click('#f-ask button.btn:not([type=button])')
     check('week: assigned from the start', 'Added to the week' in await d.toast())
     s = await d.db_state(); g = next(x for x in s['asks'] if x['title'] == 'Groceries')
-    check('week: saved with day, repeat and person', g['on_date'] == day(3) and g['weekly'] and g['taken_by'] == 'jen' and g['taken_from'] == day(3) and g['when_text'].endswith('days'), g)
+    check('week: saved with day, repeat and person', g['on_date'] == day(3) and g['weekly'] and g['taken_by'] == 'jen' and g['taken_from'] == day(3) and g['when_text'].startswith('Every ') and g['when_text'].endswith('day'), g)
     # An organizer opens up someone else's turn, changes and removes things
-    await p.click(item('a5', 5)); check('week: organizer can open up another person\'s turn', "Marcus can't make it" in await d.text('#sheet'))
+    before = await d.db_state()
+    await p.click(item('a5', 5)); t = await d.text('#sheet'); check('week: organizer can open up another person\'s turn, in words that fit', 'Take Marcus off' in t and "Marcus can't" not in t)
+    # Taking over from someone: just that day, and no "needs someone" alert goes out
+    n = len((await d.db_state())['gaps']); await p.click('#sheet [data-a=swap]'); check("swap: says it's yours", "You're doing it" in await d.toast())
+    s = await d.db_state(); a5 = next(x for x in s['asks'] if x['id'] == 'a5')
+    check('swap: Dana has it and nobody was asked to cover', (a5['taken_by'] == 'dana' or [t['user_id'] for t in s['turns'] if t['ask_id'] == 'a5' and t['on_date'] == day(5)] == ['dana']) and len(s['gaps']) == n, (a5, s['turns'], s['gaps']))
+    await p.click(item('a5', 5)); check('swap: not offered on your own', await p.locator('#sheet [data-a=swap]').count() == 0); await p.keyboard.press('Escape')
+    w = await App(pw, br, me='dana', db=family()).open(); await w.page.click(item('a4', 1)); await w.page.click('#sheet [data-a=swap]'); await w.toast(); ws = await w.db_state()
+    check('swap: a repeating one changes hands for that day only', next(x for x in ws['asks'] if x['id'] == 'a4')['taken_by'] == 'jen' and [t['user_id'] for t in ws['turns'] if t['ask_id'] == 'a4' and t['on_date'] == day(1)] == ['dana'])
+    await w.page.click(item('a4', 1)); check('swap: no errors', not w.errors, w.errors); await w.close()
+    h = await App(pw, br, me='marcus', db=family()).open(); await h.page.click(item('a4', 1)); check('swap: only organizers can take over', await h.page.locator('#sheet [data-a=swap]').count() == 0); await h.close()
+    await d.close(); d = await App(pw, br, me='dana', db=before).open(); p = d.page; await p.click(item('a5', 5))
     await p.click('#sheet [data-a=editask]'); check('week: change keeps the person', await p.input_value('#aw') == 'marcus')
     await p.fill('#ad', day(6)); await p.click('#f-ask button.btn:not([type=button])'); await p.wait_for_selector(item('a5', 6))
     check('week: moved to the new day', await p.locator(item('a5', 5)).count() == 0)
@@ -236,8 +258,8 @@ async def t_week(pw, br):
     await d.close()
     # A missed turn asks what happened
     f = family(); f['turns'] = [x for x in f['turns'] if not (x['ask_id'] == 'a6' and x['on_date'] == day(-7))]
-    d = await App(pw, br, me='dana', db=f).open(); check('week: asks about an unmarked turn', 'Did these happen?' in await d.text())
-    await d.page.click('.warm [data-a=drop]'); await d.toast(); check('gap alert: none for a past day', not (await d.db_state())['gaps']); check('week: "No" clears it without texting anyone', 'Did these happen?' not in await d.text() and not await d.page.is_visible('#sheet')); await d.close()
+    d = await App(pw, br, me='dana', db=f).open(); check('week: asks about an unmarked turn', 'Did you do this?' in await d.text())
+    await d.page.click('.warm [data-a=drop]'); await d.toast(); check('gap alert: none for a past day', not (await d.db_state())['gaps']); check('week: "No" clears it without texting anyone', 'Did you do' not in await d.text() and not await d.page.is_visible('#sheet')); await d.close()
     # Two circles: switching is on Home; opening a form doesn't pop up the keyboard
     f = family(); f['circles'].append(dict(id='c2', care_for='Archie')); f['members'].append(dict(f['members'][0], circle_id='c2'))
     d = await App(pw, br, me='dana', db=f).open(); p = d.page
@@ -278,7 +300,7 @@ async def t_refills(pw, br):
     row = p.locator('.week .row', has_text='Refill 3'); check('refill: on the week, and can be picked up early', await row.locator('[data-a=pickup]').count() == 1)
     # To do list, change, remove
     await p.click('nav [data-r=asks]'); await p.wait_for_selector('h1:text-is("To do")'); t = await d.text(); sec = t.split('Refills')[1]
-    check('refill: To do lists them apart, once each', 'Refill 2' in sec and 'nobody yet' in sec and t.count('Refill 2') == 1 and t.count('Refill 3') == 1, t)
+    check('refill: To do lists them apart, once each', 'Refill 2' in sec and 'needs someone' in sec and t.count('Refill 2') == 1 and t.count('Refill 3') == 1, t)
     await p.click('.turnb[data-id=r2]'); await p.click('#sheet [data-a=editask]'); check('refill: Change opens the refill form', await p.input_value('#rn') == '30')
     await p.click('[data-lasts="90"]'); await p.click('#f-refill button.btn'); await d.toast(); check('refill: changed', ask(await d.db_state(), id='r2')['refill_days'] == 90)
     await p.click('.turnb[data-id=r2]'); await p.click('#sheet [data-a=askend]'); await p.click('[data-a=endask]'); await p.wait_for_function("!document.querySelector('#screen').innerText.includes('Refill 2')")
@@ -287,7 +309,7 @@ async def t_refills(pw, br):
     check('refill: no errors', not d.errors, d.errors); await d.close()
     # The usual person isn't also asked "Did these happen?"; a helper can claim an open one
     f['asks'][-1]['on_date'] = day(-1); j = await App(pw, br, me='jen', db=f).open(); t = await j.text()
-    check('refill: missed ones ask once, not twice', 'Refills not picked up yet' in t and 'Did these happen?' not in t, t)
+    check('refill: missed ones ask once, not twice', 'Refills not picked up yet' in t and 'Did you do' not in t, t)
     await j.page.click('.warm [data-a=take]'); await j.toast(); check('refill: a helper can claim a missed one', ask(await j.db_state(), id='r2')['taken_by'] == 'jen'); await j.close()
 
 async def t_push_fails(pw, br):
@@ -349,7 +371,7 @@ async def t_two_weeks(pw, br):
         await p.click('[data-a=week][data-n="1"]'); n.append(await item(k).count())
     check('two weeks: shows, skips a week, shows again', n == [1, 0, 1], n)
     await item(20).click(); t = await a.text('#sheet'); check('two weeks: worded right', 'every 2 weeks' in t and "I'll do it every other " in t, t)
-    await p.click('#sheet [data-a=takeall]'); check('two weeks: can be taken every time', "It's yours each time" in await a.toast())
+    await p.click('#sheet [data-a=takeall]'); check('two weeks: can be taken every time', "You're doing it every time" in await a.toast())
     await p.click('nav [data-r=asks]'); await p.wait_for_selector('h1:text-is("To do")'); check('two weeks: To do says every other', 'Every other ' in await a.text()); check('two weeks: no errors', not a.errors, a.errors)
     await p.set_viewport_size({'width': 360, 'height': 700}); await p.click('[data-a=plan]'); check('two weeks: choices fit a small phone', await p.evaluate("[...document.querySelectorAll('[data-every]')].every(b => b.scrollWidth <= b.clientWidth + 1)"))
     await a.close()
@@ -460,7 +482,7 @@ async def t_dates(pw, br):
     await a.page.add_init_script(f'window.__FAKE = {__import__("json").dumps({"me": "dana", "db": db})};')
     await a.page.goto(APP + 'index.html#record'); await a.page.wait_for_function("document.querySelector('#screen h1')?.innerText === 'Record'")
     txt = await a.text()
-    check('logged date uses local time (Dec 16 evening in New York)', '1 hr · logged Dec 16' in txt, [l for l in txt.split('\n') if 'logged' in l][:3])
+    check('logged date uses local time (Dec 16 evening in New York)', '1 hr · added Dec 16' in txt, [l for l in txt.split('\n') if 'added' in l][:3])
     await a.ctx.close()
 
 async def t_drafts(pw, br):
@@ -529,13 +551,13 @@ async def t_cost_split(pw, br):
     check('split: organizer can open each person', await p.locator('#sheet [data-a=person]').count() == 3)
     await p.click('#sheet [data-a=person][data-id=jen]'); box = p.locator('#sheet input[data-a=split][data-id=jen]')
     await box.click()
-    check('split: unticking says Jen is out', 'out of the cost split' in await a.toast())
+    check('split: unticking says Jen is out', 'no longer shares costs' in await a.toast())
     st = await a.db_state()
     check('split: saved on Jen', next(m for m in st['members'] if m['user_id'] == 'jen')['shares_costs'] is False)
     await p.keyboard.press('Escape'); await p.click('nav a[href="#money"]')
-    await p.wait_for_function("document.querySelector('#screen').innerText.includes('not in the split')", timeout=3000)
+    await p.wait_for_function("document.querySelector('#screen').innerText.includes(`doesn't share costs`)", timeout=3000)
     t = await a.text()
-    check('split: Money splits between 2 people and names who is out', 'between 2 people' in t and 'not in the split: Jen' in t, t[:300])
+    check('split: Money splits between 2 people and names who is out', 'by 2 people' in t and "doesn't share costs: Jen" in t, t[:300])
     check('split: no errors', not a.errors, a.errors)
     await a.close()
     # Jen (out of the split) buys dog food: she is owed the full amount, and owes nothing
@@ -543,10 +565,10 @@ async def t_cost_split(pw, br):
     st['payments'] = []
     j = await App(pw, br, me='jen', db=st).open()
     jt = await j.text()
-    check('split: helper out of the split owes nothing', 'You owe' not in jt, jt[:400])
+    check('split: helper out of the split owes nothing', 'Your share to' not in jt, jt[:400])
     await j.page.click('nav a[href="#money"]')
     jt = await j.text()
-    check('split: helper is paid back for what she bought', 'owes you' in jt or 'Paying you back' in jt, jt[:500])
+    check('split: helper is paid back for what she bought', 'share to you' in jt or 'Coming to you' in jt, jt[:500])
     await j.page.click('[data-a=cost]')
     check('split: cost sheet tells the helper she is paid back in full', 'pay you back in full' in await j.text('#sheet'))
     await j.page.keyboard.press('Escape')
@@ -611,13 +633,13 @@ async def t_push(pw, br):
     a = App(pw, br, me='dana', db=family())
     a.extra_js = WEBPUSH_JS
     await a.open(); p = a.page
-    check('push web: Home offers notifications', 'Get notified instead of texted' in await a.text())
+    check('push web: Home offers notifications', 'Hear when something changes' in await a.text())
     await p.click('[data-a=pushon]')
     check('push web: turned on', 'Notifications are on' in await a.toast())
     st = await a.db_state()
     check('push web: address saved for Dana', len(st['push_subs']) == 1 and st['push_subs'][0]['user_id'] == 'dana' and st['push_subs'][0]['kind'] == 'web' and 'push.example' in st['push_subs'][0]['token'], st['push_subs'])
     check('push web: service worker sw.js, 65-byte public key', await p.evaluate('__push.sw') == 'sw.js' and await p.evaluate('__push.key') == 65)
-    check('push web: prompt gone after turning on', 'Get notified instead of texted' not in await a.text())
+    check('push web: prompt gone after turning on', 'Hear when something changes' not in await a.text())
     await p.click('[data-a=settings]')
     check('push web: Settings shows On', 'Turn off' in await a.text('#sheet'))
     await p.click('[data-a=pushoff]')
@@ -630,7 +652,7 @@ async def t_push(pw, br):
     b = App(pw, br, me='marcus', db=family()); b.extra_js = WEBPUSH_JS
     await b.open(); bp = b.page
     await bp.click('[data-a=pushlater]')
-    check('push web: Not now hides the prompt', 'Get notified instead of texted' not in await b.text())
+    check('push web: Not now hides the prompt', 'Hear when something changes' not in await b.text())
     await bp.evaluate("__push.answer = 'denied'"); await bp.click('[data-a=settings]'); await bp.click('#sheet [data-a=pushon]')
     check('push web: denied permission explained', 'off for this browser' in await b.toast())
     check('push web: nothing saved when denied', (await b.db_state())['push_subs'] == [])
@@ -638,14 +660,14 @@ async def t_push(pw, br):
     # Browser without push support: no prompt, Settings explains
     c = App(pw, br, me='jen', db=family()); c.extra_js = 'delete window.PushManager;'
     await c.open()
-    check('push: no prompt where unsupported', 'Get notified instead of texted' not in await c.text())
+    check('push: no prompt where unsupported', 'Hear when something changes' not in await c.text())
     await c.page.click('[data-a=settings]')
     check('push: Settings explains unsupported browser', "can't show notifications" in await c.text('#sheet'))
     await c.close()
     # Android build without Firebase config: no prompt, no plugin calls
     e = App(pw, br, me='dana', db=family(), native=True); e.extra_js = 'window.__noPushPlugin = true;'
     await e.open()
-    check('push android: no prompt when the build has no notifications', 'Get notified instead of texted' not in await e.text())
+    check('push android: no prompt when the build has no notifications', 'Hear when something changes' not in await e.text())
     check('push android (no plugin): no errors', not e.errors, e.errors)
     await e.close()
     # iPhone: the same plugin hands back an Apple device token, saved as kind apns
@@ -681,15 +703,15 @@ async def t_former(pw, br):
     a = await App(pw, br, me='dana', db=family()).open('#home')
     p = a.page
     await p.click('[data-a=settings]'); await p.click('#sheet [data-a=person][data-id=jen]'); await p.click('#sheet [data-a=askremove][data-id=jen]')
-    check('former: remove warning says the share stays', 'share of costs so far stays' in await a.text('#sheet'))
+    check('former: remove warning says the share stays', "share of costs so far doesn't change" in await a.text('#sheet'))
     await p.click('#sheet [data-a=remove]')
     check('former: removed', 'Removed' in await a.toast())
     async def shows(txt):
         try: await p.wait_for_function("t => document.querySelector('#screen').innerText.includes(t)", arg=txt, timeout=4000); return True
         except Exception: return False
     await p.click('nav a[href="#money"]')
-    check('former: Marcus still owes his share', await shows('Marcus owes you $263.30'), (await a.text())[:600])
-    check('former: Jen (left) still owes hers', await shows('Jen (left the circle) owes you $190.60'), (await a.text())[:600])
+    check('former: Marcus still owes his share', await shows("Marcus' share to you: $263.30"), (await a.text())[:600])
+    check('former: Jen (left) still owes hers', await shows('Share from Jen (left the circle): $190.60'), (await a.text())[:600])
     check('former: no reminders to someone who left', await p.locator('[data-a=nudge][data-to=jen]').count() == 0)
     check('former: split card explains', await shows('people who left keep their share'))
     await p.click('nav a[href="#record"]')
@@ -702,7 +724,7 @@ async def t_former(pw, br):
     db['costs'].append(dict(id='k9', circle_id='c1', name='Vet visit', amount_cents=60000, paid_by='jen', spent_on=db['costs'][0]['spent_on'], created_at=db['costs'][0]['created_at']))
     m = await App(pw, br, me='marcus', db=db).open('#money')
     mt = await m.text()
-    check('former: Marcus is told he owes Jen', 'You owe Jen (left the circle) $209.40' in mt, mt[:600])
+    check('former: Marcus is told he owes Jen', 'Your share to Jen (left the circle)' in mt and '$209.40' in mt, mt[:600])
     await m.page.click('[data-a=pay][data-to=jen]')
     check('former: Jen\'s Venmo still offered', '@jen-r' in await m.text('#sheet'))
     await m.page.click('#sheet button[data-a=sent]')
@@ -714,7 +736,7 @@ async def t_former(pw, br):
     check('former: caregiver confirmed for Jen', 'Confirmed' in await d.toast())
     st = await d.db_state()
     check('former: payment marked confirmed', any(x['to_user'] == 'jen' and x['status'] == 'confirmed' for x in st['payments']), st['payments'])
-    check('former: Marcus no longer owes Jen', 'owes Jen' not in await d.text())
+    check('former: Marcus no longer owes Jen', 'to Jen (left' not in await d.text())
     check('former: no errors (2)', not d.errors, d.errors)
     await d.close()
 
@@ -737,7 +759,7 @@ async def t_delete_account(pw, br):
     check('delete: no errors', not [e for e in a.errors if 'Type DELETE' not in e], a.errors)
     await a.close()
     d = await App(pw, br, me='dana', db=st).open('#money')
-    check('delete: Dana still sees what the former member owes', 'Former member owes you $263.30' in await d.text(), (await d.text())[:500])
+    check('delete: Dana still sees what the former member owes', 'Share from Former member: $263.30' in await d.text(), (await d.text())[:500])
     await d.close()
     # The only caregiver: someone takes over
     c = await App(pw, br, me='dana', db=family()).open('#home')
@@ -802,7 +824,7 @@ async def main():
         br = await pw.chromium.launch(executable_path=CHROME)
         tests = [lambda: t_reviewer(pw, br), lambda: t_drafts(pw, br), lambda: t_sign_in(pw, br, False), lambda: t_sign_in(pw, br, True), lambda: t_join_by_paste(pw, br),
                  lambda: t_caregiver(pw, br), lambda: t_week(pw, br), lambda: t_refills(pw, br), lambda: t_push_fails(pw, br), lambda: t_circles(pw, br), lambda: t_new_circle(pw, br), lambda: t_two_weeks(pw, br), lambda: t_organizers(pw, br), lambda: t_tour(pw, br), lambda: t_refresh(pw, br), lambda: t_sibling_pays(pw, br, False), lambda: t_sibling_pays(pw, br, True),
-                 lambda: t_claim(pw, br), lambda: t_android_extras(pw, br), lambda: t_stuck(pw, br), lambda: t_dates(pw, br), lambda: t_layout(pw, br), lambda: t_self_contained(pw, br), lambda: t_keyboard(pw, br), lambda: t_cost_split(pw, br), lambda: t_doses(pw, br), lambda: t_push(pw, br), lambda: t_former(pw, br), lambda: t_delete_account(pw, br)]
+                 lambda: t_claim(pw, br), lambda: t_words(pw, br), lambda: t_android_extras(pw, br), lambda: t_stuck(pw, br), lambda: t_dates(pw, br), lambda: t_layout(pw, br), lambda: t_self_contained(pw, br), lambda: t_keyboard(pw, br), lambda: t_cost_split(pw, br), lambda: t_doses(pw, br), lambda: t_push(pw, br), lambda: t_former(pw, br), lambda: t_delete_account(pw, br)]
         for t in tests:
             try: await t()
             except Exception as e: RESULTS.append((f'CRASH in test', False, traceback.format_exc(limit=3)))

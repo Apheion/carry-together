@@ -1,7 +1,7 @@
 // Pure schedule math for the shared week, used by the app and the tests. Days are plain "2026-12-24" dates.
 //
 // ask:  { id, title, on_date, at_time, weekly, taken_by, taken_from, done_at, ended_at }
-//       on_date is the day (or the first day, if it repeats weekly). taken_by is who does it; for a weekly ask
+//       on_date is the day (or the first day, if it repeats: weekly is true, every every_weeks weeks, 1 or 2). taken_by is who does it; for a weekly ask
 //       that's the usual person, from taken_from on. refill_days marks a refill (see migration 0011).
 // turn: { ask_id, on_date, user_id, done_at }  one week of a weekly ask that differs from usual or is done.
 //       user_id null means the usual person can't make it and nobody has picked it up.
@@ -14,14 +14,15 @@ export const dayName = (iso, style = 'short') => noon(iso).toLocaleDateString('e
 export const shortDate = iso => noon(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 export const clockTime = t => { const [h, m] = t.split(':').map(Number); return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`; };
 
-// "Thu, Dec 24, 2:30 pm" or "Thursdays, 2:30 pm"
-export function whenText(date, time, weekly) {
+// "Thu, Dec 24, 2:30 pm", "Thursdays, 2:30 pm" or "Every other Thursday, 2:30 pm"
+export function whenText(date, time, weekly, everyWeeks = 1) {
   if (!date) return '';
-  return (weekly ? dayName(date, 'long') + 's' : `${dayName(date)}, ${shortDate(date)}`) + (time ? ', ' + clockTime(time) : '');
+  return (weekly ? (everyWeeks === 2 ? 'Every other ' + dayName(date, 'long') : dayName(date, 'long') + 's') : `${dayName(date)}, ${shortDate(date)}`) + (time ? ', ' + clockTime(time) : '');
 }
 
 const endedOn = ask => ask.ended_at ? toISO(new Date(ask.ended_at)) : null;
-const onPattern = (ask, date) => date >= ask.on_date && daysBetween(ask.on_date, date) % 7 === 0;
+const step = ask => 7 * (ask.every_weeks || 1);   // days between repeats
+const onPattern = (ask, date) => date >= ask.on_date && daysBetween(ask.on_date, date) % step(ask) === 0;
 
 // One ask on one day, or null if it doesn't fall on that day
 export function occurrence(ask, turns, date) {
@@ -48,11 +49,12 @@ export function days(asks, turns, from, n = 7) {
 export const unmarked = (asks, turns, uid, today) =>
   days(asks, turns, addDays(today, -7)).flatMap(d => d.items).filter(o => o.who === uid && !o.done && !o.ask.refill_days);
 
-// How a weekly ask has gone: weeks done out of the last 8 that have come due (today counts once it's done)
+// How a weekly ask has gone: times done out of the last 8 that have come due, or 4 if
+// it's every two weeks (today counts once it's done)
 export function kept(ask, turns, today) {
-  let done = 0, of = 0;
+  let done = 0, of = 0; const n = step(ask), max = 56 / n;
   if (!ask.weekly || !ask.on_date) return { done, of };
-  for (let i = 0, d = addDays(today, -(((daysBetween(ask.on_date, today) % 7) + 7) % 7)); i < 9 && of < 8 && d >= ask.on_date; i++, d = addDays(d, -7)) {
+  for (let i = 0, d = addDays(today, -(((daysBetween(ask.on_date, today) % n) + n) % n)); i <= max && of < max && d >= ask.on_date; i++, d = addDays(d, -n)) {
     const o = occurrence(ask, turns, d);
     if (!o || (d === today && !o.done)) continue;
     of++; if (o.done) done++;
@@ -63,7 +65,7 @@ export function kept(ask, turns, today) {
 // The next day a weekly ask falls on, today included
 export function nextDate(ask, today) {
   if (!ask.on_date || !ask.weekly || ask.on_date >= today) return ask.on_date || '';
-  return addDays(today, (7 - daysBetween(ask.on_date, today) % 7) % 7);
+  return addDays(today, (step(ask) - daysBetween(ask.on_date, today) % step(ask)) % step(ask));
 }
 
 // Refills nobody has marked picked up, soonest first

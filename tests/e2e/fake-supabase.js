@@ -70,7 +70,7 @@ function builder(table) {
 const day = (iso, n = 0) => Math.round(Date.parse(iso + 'T12:00:00Z') / 864e5) + n;
 function weeklyAsk(id, date) {
   const a = db.asks.find(x => x.id === id);
-  if (!a || !a.weekly || !a.on_date || date < a.on_date || (day(date) - day(a.on_date)) % 7) throw { message: 'That ask has moved. Check the week again.' };
+  if (!a || !a.weekly || !a.on_date || date < a.on_date || (day(date) - day(a.on_date)) % (7 * (a.every_weeks || 1))) throw { message: 'That ask has moved. Check the week again.' };
   if (a.ended_at) throw { message: 'That ask was removed' };
   const t = db.turns.find(x => x.ask_id === id && x.on_date === date);
   return { a, t, holder: t ? t.user_id : (!a.taken_from || date >= a.taken_from ? a.taken_by : null) ?? null };

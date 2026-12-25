@@ -209,7 +209,7 @@ async def t_week(pw, br):
     check('week: today shows done', 'Done by you' in await p.inner_text(item('a6', 0)))
     # Add one already assigned, weekly, from an empty day
     await p.click(f'.week .none[data-date="{day(3)}"]'); check('week: tapping a day fills it in', await p.input_value('#ad') == day(3))
-    await p.fill('#at', 'Groceries'); await p.click('#f-ask [data-weekly="1"]'); await p.select_option('#aw', 'jen'); await p.click('#f-ask button.btn:not([type=button])')
+    await p.fill('#at', 'Groceries'); await p.click('#f-ask [data-every="1"]'); await p.select_option('#aw', 'jen'); await p.click('#f-ask button.btn:not([type=button])')
     check('week: assigned from the start', 'Added to the week' in await d.toast())
     s = await d.db_state(); g = next(x for x in s['asks'] if x['title'] == 'Groceries')
     check('week: saved with day, repeat and person', g['on_date'] == day(3) and g['weekly'] and g['taken_by'] == 'jen' and g['taken_from'] == day(3) and g['when_text'].endswith('days'), g)
@@ -324,6 +324,35 @@ async def t_circles(pw, br):
     send = lambda c: p.evaluate(f"__native.ls['PushNotifications.pushNotificationActionPerformed'].forEach(f => f({{notification: {{data: {{tab: 'asks', circle: '{c}'}}}}}}))")
     await send('c2'); await p.wait_for_timeout(400); check('circles: tapping an alert opens its circle', archie(await a.text()), await a.text()); await send('gone'); await p.wait_for_timeout(300); check('circles: an alert from a circle you left changes nothing', archie(await a.text())); await a.close()
     a = await App(pw, br, me='dana', db=two()).open('#asks', '?circle=c2'); check('circles: a web alert opens its circle', archie(await a.text()) and 'circle=' not in a.page.url, a.page.url); await a.close()
+
+async def t_new_circle(pw, br):
+    """Someone already in a circle starts another: it's empty, separate, and offers an invite."""
+    a = await App(pw, br, me='jen', db=family()).open(); p = a.page
+    await p.click('[data-a=settings]'); await p.click('#sheet [data-a=newcircle]'); check('new circle: name filled in', await p.input_value('#nn') == 'Jen')
+    await p.fill('#nc', 'the kids'); await p.click('#f-newcircle button.btn'); await p.wait_for_selector('#sheet input[readonly]')
+    t = await a.text('#sheet'); check('new circle: offers an invite, worded right', "the kids' circle" in t and "kids's" not in t, t)
+    s = await a.db_state(); c = next(x for x in s['circles'] if x['care_for'] == 'the kids'); ms = [m for m in s['members'] if m['circle_id'] == c['id']]
+    check('new circle: only its creator, as organizer', [(m['user_id'], m['role']) for m in ms] == [('jen', 'caregiver')], ms); check('new circle: the invite is for it', s['invites'][-1]['circle_id'] == c['id'])
+    await p.click('#sheet [data-a=close]'); t = await a.text(); check('new circle: showing, with nothing from the old one', 'Caring for the kids' in t and 'cardiology' not in t and 'Marcus' not in t, t)
+    await p.click('[data-a=circles]'); check('new circle: can switch back or start another', await p.locator('#sheet [data-a=switch]').count() == 2 and await p.locator('#sheet [data-a=newcircle]').count() == 1)
+    await p.click('#sheet [data-a=switch][data-id=c1]'); await p.wait_for_function("document.querySelector('#screen').innerText.includes('Caring for Mom')"); check('new circle: no errors', not a.errors, a.errors)
+    await p.set_viewport_size({'width': 360, 'height': 700}); await p.click('[data-a=settings]'); check('new circle: Settings fits a small phone', await p.evaluate("document.querySelector('#sheet').scrollWidth <= document.querySelector('#sheet').clientWidth")); await a.close()
+
+async def t_two_weeks(pw, br):
+    """Every 2 weeks: add, change an existing one-time item, claim one or all, and no off weeks."""
+    f = family(); f['asks'] = [dict(id='ap', circle_id='c1', title='Appointment', when_text='x', on_date=day(6), at_time='11:30', weekly=False, created_by='dana', taken_by=None, done_at=None, kept=0, due=0, created_at='2026-01-01T00:00:00Z')]; f['turns'] = []
+    a = await App(pw, br, me='dana', db=f).open(); p = a.page; item = lambda n: p.locator(f'.week .turnb[data-id=ap][data-date="{day(n)}"]')
+    await item(6).click(); await p.click('#sheet [data-a=editask]'); await p.click('[data-every="2"]'); await p.click('#f-ask button.btn:not([type=button])'); await a.toast()
+    r = next(x for x in (await a.db_state())['asks'] if x['id'] == 'ap'); check('two weeks: a one-time item can become every 2 weeks', r['weekly'] and r['every_weeks'] == 2 and r['when_text'].startswith('Every other ') and r['on_date'] == day(6), r)
+    n = [await item(6).count()]
+    for k in (13, 20):
+        await p.click('[data-a=week][data-n="1"]'); n.append(await item(k).count())
+    check('two weeks: shows, skips a week, shows again', n == [1, 0, 1], n)
+    await item(20).click(); t = await a.text('#sheet'); check('two weeks: worded right', 'every 2 weeks' in t and "I'll do it every other " in t, t)
+    await p.click('#sheet [data-a=takeall]'); check('two weeks: can be taken every time', "It's yours each time" in await a.toast())
+    await p.click('nav [data-r=asks]'); await p.wait_for_selector('h1:text-is("To do")'); check('two weeks: To do says every other', 'Every other ' in await a.text()); check('two weeks: no errors', not a.errors, a.errors)
+    await p.set_viewport_size({'width': 360, 'height': 700}); await p.click('[data-a=plan]'); check('two weeks: choices fit a small phone', await p.evaluate("[...document.querySelectorAll('[data-every]')].every(b => b.scrollWidth <= b.clientWidth + 1)"))
+    await a.close()
 
 async def t_tour(pw, br):
     """Welcome screens: once per person, off for good however they're closed, back on request."""
@@ -772,7 +801,7 @@ async def main():
     async with async_playwright() as pw:
         br = await pw.chromium.launch(executable_path=CHROME)
         tests = [lambda: t_reviewer(pw, br), lambda: t_drafts(pw, br), lambda: t_sign_in(pw, br, False), lambda: t_sign_in(pw, br, True), lambda: t_join_by_paste(pw, br),
-                 lambda: t_caregiver(pw, br), lambda: t_week(pw, br), lambda: t_refills(pw, br), lambda: t_push_fails(pw, br), lambda: t_circles(pw, br), lambda: t_organizers(pw, br), lambda: t_tour(pw, br), lambda: t_refresh(pw, br), lambda: t_sibling_pays(pw, br, False), lambda: t_sibling_pays(pw, br, True),
+                 lambda: t_caregiver(pw, br), lambda: t_week(pw, br), lambda: t_refills(pw, br), lambda: t_push_fails(pw, br), lambda: t_circles(pw, br), lambda: t_new_circle(pw, br), lambda: t_two_weeks(pw, br), lambda: t_organizers(pw, br), lambda: t_tour(pw, br), lambda: t_refresh(pw, br), lambda: t_sibling_pays(pw, br, False), lambda: t_sibling_pays(pw, br, True),
                  lambda: t_claim(pw, br), lambda: t_android_extras(pw, br), lambda: t_stuck(pw, br), lambda: t_dates(pw, br), lambda: t_layout(pw, br), lambda: t_self_contained(pw, br), lambda: t_keyboard(pw, br), lambda: t_cost_split(pw, br), lambda: t_doses(pw, br), lambda: t_push(pw, br), lambda: t_former(pw, br), lambda: t_delete_account(pw, br)]
         for t in tests:
             try: await t()

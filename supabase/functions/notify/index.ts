@@ -17,9 +17,11 @@ const VAPID_PUBLIC_KEY = 'BDi_IZBSCkbLnKqGQp0epOsvXnLPHbOZ5WCuLRQsJEAmqLp0OWGiE6
 const APP_URL = 'https://apheion.github.io/carry-together/';
 const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
 
-type Msg = { to: string[]; title: string; body: string; tab: string; circle?: string };
+type Msg = { to: string[]; title: string; body: string; tab: string; circle?: string; tag?: string; mine?: { user: string; title: string; body: string } };
 const usd = (c: number) => '$' + (c / 100).toLocaleString('en-US', { minimumFractionDigits: c % 100 ? 2 : 0, maximumFractionDigits: 2 });
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s);
+
+const poss = (n: string) => n + (/s$/i.test(n) ? "'" : "'s");   // Mom's, the kids'
 
 async function circleInfo(circle: string) {
   const [{ data: c }, { data: ms }] = await Promise.all([
@@ -45,7 +47,8 @@ async function compose(table: string, event: string, id: string | null, circle: 
     if (a.refill_days) a.title = 'Pick up a refill';   // a refill's label stays off lock screens
     if (a.taken_by)   // added to the week with someone already on it
       return { key: `asks:${id}`, msg: { to: everyoneBut(a.created_by), tab: 'home',
-        title: `New on ${C.careFor}'s week`, body: `${C.name(a.taken_by)}: ${clip(a.title, 120)}` + (a.when_text ? ` (${a.when_text})` : '') } };
+        title: `New on ${poss(C.careFor)} week`, body: `${C.name(a.taken_by)}: ${clip(a.title, 120)}` + (a.when_text ? ` (${a.when_text})` : ''),
+        mine: { user: a.taken_by, title: `${C.name(a.created_by)} put you down`, body: `${clip(a.title, 100)}${a.when_text ? ` (${a.when_text})` : ''}, for ${C.careFor}` } } };
     return { key: `asks:${id}`, msg: { to: everyoneBut(a.created_by), tab: 'asks',
       title: `${C.careFor}: ${C.name(a.created_by)} needs help`, body: clip(a.title, 120) + (a.when_text ? ` (${a.when_text})` : '') } };
   }
@@ -58,6 +61,43 @@ async function compose(table: string, event: string, id: string | null, circle: 
     const title = !g.on_date ? `${who} can't make it` : g.every_week ? `${who} can't do ${day({ weekday: 'long' })}s any more` : `${who} can't make it ${day({ weekday: 'short', month: 'short', day: 'numeric' })}`;
     return { key: `gaps:${id}`, msg: { to: everyoneBut(g.by_user), tab: 'home',
       title, body: `${a.refill_days ? 'Picking up a refill' : clip(a.title, 100)} needs someone. Can you help with ${C.careFor}?` } };
+  }
+  if (table === 'changes' && event === 'insert') {   // a status changed (migration 0013): everyone hears but whoever did it
+    const t = await get('changes'); if (!t) return { key: '', msg: null };
+    const { data: a } = t.ask_id ? await db.from('asks').select('*').eq('id', t.ask_id).eq('circle_id', circle).single() : { data: null };
+    if (t.ask_id && !a) return { key: '', msg: null };
+    const day = (d: string, o: Intl.DateTimeFormatOptions) => new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { timeZone: 'UTC', ...o });
+    const clock = (hm: string) => { const [h, m] = hm.split(':').map(Number); return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`; };
+    const by = t.by_user ? C.name(t.by_user) : 'Someone', who = t.person ? C.name(t.person) : 'Someone', self = t.person === t.by_user;
+    const on = t.on_date ? day(t.on_date, { weekday: 'short', month: 'short', day: 'numeric' }) : t.every_time && a?.on_date ? `every ${a.every_weeks === 2 ? 'other ' : ''}${day(a.on_date, { weekday: 'long' })}` : '';
+    const sp = on ? ' ' + on : '', forOn = on ? ' for ' + on : '';
+    const what = a ? (a.refill_days ? 'Pick up a refill' : clip(a.title, 100)) : '', body = `${what}, for ${C.careFor}`;
+    let title = '', text = body, tab = 'home', mine: { title: string; body: string } | null = null;   // mine: what the person it's about reads
+    switch (t.kind) {
+      case 'taken': title = self ? `${who} will do it${sp}` : `${by} put ${who} down${forOn}`; mine = { title: `${by} put you down${forOn}`, body }; break;
+      case 'done': title = a.refill_days ? `${by} picked up the refill` : `${by} marked it done${sp}`; if (a.refill_days) text = `For ${C.careFor}. The next one is on the calendar.`; break;
+      case 'changed': title = `${by} made a change`; text = `${what}${a.when_text ? ` (${a.when_text})` : ''}, for ${C.careFor}`; break;
+      case 'freed': title = `This needs someone${sp}`; text = `${body}. ${by} took ${self ? 'themselves' : who} off it.`; mine = { title: `${by} took you off this${sp}`, body }; break;
+      case 'missed': if (!C.active.some((m) => m.user_id === t.person)) return { key: '', msg: null };   // they left the circle
+        title = `It didn't happen${sp}`; break;
+      case 'ended': title = `${by} took this off the week`; break;
+      case 'dose': title = `${by} gave a dose`; text = `The ${clock(t.detail)} one, for ${C.careFor}`; break;   // medicine names stay off lock screens
+      case 'dose_undone': title = `${by} undid a dose`; text = `The ${clock(t.detail)} one for ${C.careFor} is not marked given.`; break;
+      case 'med': title = `${by} added a medicine`; text = `For ${C.careFor}. Open Carry Together to see it.`; break;
+      case 'med_stopped': title = `${by} stopped a medicine`; text = `For ${C.careFor}. Open Carry Together to see which.`; break;
+      case 'cost': title = `${by} added a cost of ${usd(+t.detail)}`; text = `For ${C.careFor}. Open Money to see it.`; tab = 'money'; break;
+      case 'joined': title = `${who} joined ${poss(C.careFor)} circle`; text = `${by} approved them.`; mine = { title: `You're in ${poss(C.careFor)} circle`, body: 'Open Carry Together to see what needs help.' }; break;
+      case 'declined': title = `${by} declined a request to join`; text = `${poss(C.careFor)} circle hasn't changed.`; break;
+      case 'left': title = who === 'Former member' ? `Someone left ${poss(C.careFor)} circle` : self ? `${who} left ${poss(C.careFor)} circle` : `${by} removed ${who} from ${poss(C.careFor)} circle`;
+        text = 'Anything they had coming up needs someone now.'; break;
+      case 'organizer': title = `${who} is now an organizer`; text = `Of ${poss(C.careFor)} circle.`; mine = { title: `You're now an organizer`, body: `Of ${poss(C.careFor)} circle. You can approve people and choose who shares costs.` }; break;
+      case 'helper': title = `${who} is no longer an organizer`; text = `They're still a helper in ${poss(C.careFor)} circle.`; break;
+      case 'costs_on': title = `${who} now shares costs`; text = `In ${poss(C.careFor)} circle.`; mine = { title: 'You now share costs', body: text }; tab = 'money'; break;
+      case 'costs_off': title = `${who} no longer shares costs`; text = `In ${poss(C.careFor)} circle.`; mine = { title: 'You no longer share costs', body: text }; tab = 'money'; break;
+      default: return { key: '', msg: null };
+    }
+    const to = everyoneBut(t.by_user).filter((u) => t.kind !== 'declined' || C.active.some((m) => m.user_id === u && m.role === 'caregiver'));
+    return { key: `changes:${id}`, msg: { to, tab, title, body: text, ...(mine && t.person ? { mine: { user: t.person, ...mine } } : {}) } };
   }
   if (table === 'refill_alerts' && event === 'insert') {   // due soon, or missed (check_refills in migration 0011)
     const r = await get('refill_alerts'); if (!r) return { key: '', msg: null };
@@ -83,7 +123,7 @@ async function compose(table: string, event: string, id: string | null, circle: 
   if (table === 'nudges' && event === 'insert') {
     const n = await get('nudges'); if (!n) return { key: '', msg: null };
     return { key: `nudges:${id}`, msg: { to: [n.to_user], tab: 'money',
-      title: `Reminder from ${C.name(n.from_user)}`, body: `Your share of ${C.careFor}'s costs is waiting. Open Money to pay.` } };
+      title: `Reminder from ${C.name(n.from_user)}`, body: `Your share of ${poss(C.careFor)} costs is waiting. Open Money to pay.` } };
   }
   if (table === 'payments') {
     const p = await get('payments'); if (!p) return { key: '', msg: null };
@@ -100,10 +140,10 @@ async function compose(table: string, event: string, id: string | null, circle: 
     if (!m) return { key: '', msg: null };
     if (event === 'insert' && m.status === 'pending')
       return { key: `members:pending:${circle}:${user}:${m.joined_at}`, msg: { to: C.active.filter((x) => x.role === 'caregiver').map((x) => x.user_id), tab: 'home',
-        title: `${m.display_name} wants to join ${C.careFor}'s circle`, body: 'Open Carry Together to approve or decline.' } };
+        title: `${m.display_name} wants to join ${poss(C.careFor)} circle`, body: 'Open Carry Together to approve or decline.' } };
     if (event === 'approved' && m.status === 'active')
       return { key: `members:approved:${circle}:${user}:${m.joined_at}`, msg: { to: [user], tab: 'home',
-        title: `You're in ${C.careFor}'s circle`, body: 'Open Carry Together to see what needs help.' } };
+        title: `You're in ${poss(C.careFor)} circle`, body: 'Open Carry Together to see what needs help.' } };
   }
   return { key: '', msg: null };
 }
@@ -132,7 +172,7 @@ async function sendFcm(sa: any, token: string, m: Msg): Promise<'ok' | 'gone' | 
   const r = await fetch(`https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`, {
     method: 'POST', headers: { Authorization: `Bearer ${await fcmAccess(sa)}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ message: { token, notification: { title: m.title, body: m.body }, data: { tab: m.tab, circle: m.circle || '' },
-      android: { priority: 'high', notification: { icon: 'ic_stat_ct', color: '#1E6B64', tag: m.tab } } } }),
+      android: { priority: 'high', notification: { icon: 'ic_stat_ct', color: '#1E6B64', tag: m.tag || m.tab } } } }),
   });
   if (r.ok) return 'ok';
   const t = await r.text();
@@ -190,7 +230,7 @@ async function sendApns(k: { pem: string; id: string }, token: string, m: Msg): 
 // ---- Web Push (browser / home-screen web app) ----
 async function sendWeb(sub: string, m: Msg): Promise<'ok' | 'gone' | 'error'> {
   try {
-    await webpush.sendNotification(JSON.parse(sub), JSON.stringify({ title: m.title, body: m.body, url: `${APP_URL}?circle=${m.circle}#${m.tab}`, tag: m.tab }), { TTL: 86400, urgency: 'high' });
+    await webpush.sendNotification(JSON.parse(sub), JSON.stringify({ title: m.title, body: m.body, url: `${APP_URL}?circle=${m.circle}#${m.tab}`, tag: m.tag || m.tab }), { TTL: 86400, urgency: 'high' });
     return 'ok';
   } catch (e: any) {
     if (e?.statusCode === 404 || e?.statusCode === 410) return 'gone';
@@ -232,11 +272,12 @@ Deno.serve(async (req) => {
 
   const { key, msg } = await compose(table, event, id, circle_id, user_id);
   if (!msg || !key || !msg.to.length) return Response.json({ sent: 0 });
+  msg.tag = key;   // each alert stands on its own; a shared tag would replace the one before it
   msg.circle = circle_id;   // so tapping the alert opens the circle it's about
   const { error: dup } = await db.from('push_log').insert({ key });
   if (dup) return Response.json({ sent: 0, duplicate: true });
 
-  const { data: subs } = await db.from('push_subs').select('id, kind, token').in('user_id', msg.to);
+  const { data: subs } = await db.from('push_subs').select('id, kind, token, user_id').in('user_id', msg.to);
   let sa: any = null, vapid = false;
   try { const raw = Deno.env.get('FCM_SERVICE_ACCOUNT'); if (raw) sa = JSON.parse(raw.trim()); } catch (e) { console.error('FCM_SERVICE_ACCOUNT is not valid JSON', String(e)); }
   try {
@@ -248,10 +289,11 @@ Deno.serve(async (req) => {
   let sent = 0; const gone: string[] = [], results: string[] = [];
   await Promise.all((subs || []).map(async (s) => {
     let r: 'ok' | 'gone' | 'error' = 'error';
+    const m = msg.mine?.user === s.user_id ? { ...msg, ...msg.mine } : msg;
     try {
-      r = s.kind === 'fcm' ? (sa ? await sendFcm(sa, s.token, msg) : 'error')
-        : s.kind === 'apns' ? (ak ? await sendApns(ak, s.token, msg) : 'error')
-        : (vapid ? await sendWeb(s.token, msg) : 'error');
+      r = s.kind === 'fcm' ? (sa ? await sendFcm(sa, s.token, m) : 'error')
+        : s.kind === 'apns' ? (ak ? await sendApns(ak, s.token, m) : 'error')
+        : (vapid ? await sendWeb(s.token, m) : 'error');
     }
     catch (e) { console.error('send', s.kind, String(e)); }
     if (r === 'ok') sent++; if (r === 'gone') gone.push(s.id);

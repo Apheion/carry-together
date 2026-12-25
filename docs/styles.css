@@ -39,6 +39,8 @@ h2{font-size:20px;font-weight:700}
 .seg button[aria-pressed=true]{background:var(--card);box-shadow:0 1px 2px rgb(0 0 0/.08)}
 label{font-size:15.5px;font-weight:600;color:var(--mute)}
 input,textarea,select{min-height:46px;border-radius:12px;border:1px solid var(--line);background:var(--bg);padding:0 14px;font-size:17px;width:100%}
+/* iPhone only: Safari's date box ignores width:100% and sticks out of the form unless its native look is off */
+@supports (-webkit-touch-callout:none){input[type=date]{-webkit-appearance:none;appearance:none;display:block;max-width:100%}input[type=date]::-webkit-date-and-time-value{text-align:left}}
 textarea{height:96px;padding:12px 14px;resize:none}
 .field{display:flex;flex-direction:column;gap:6px}
 .bar{display:flex;height:12px;border-radius:6px;overflow:hidden;gap:2px;background:var(--seg)}

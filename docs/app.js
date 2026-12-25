@@ -171,7 +171,13 @@ const Push = {
 if (NATIVE && Push.supported()) {
   // Android hands back a Firebase token; iPhone hands back an Apple (APNs) device token, sent straight to Apple
   NPush.addListener('registration', ({ value }) => { if (S.uid && value) Push.save(CAP.getPlatform?.() === 'ios' ? 'apns' : 'fcm', value).catch(e => console.warn('push save', e)); });
-  NPush.addListener('registrationError', e => console.warn('push registration', e));
+  // Without an address nothing can arrive, so don't leave Settings saying On. (A phone that already has one keeps it.)
+  NPush.addListener('registrationError', e => {
+    console.warn('push registration', e);
+    if (store.get('ct-push-token') || Push.choice() !== 'on') return;
+    store.set('ct-push', 'off');
+    if (S.d) toast("Notifications couldn't be turned on. Try again in Settings.");
+  });
   NPush.addListener('pushNotificationReceived', async n => { if (S.d) { try { await loadData(); render(); } catch {} } toast(n.title || 'New in Carry Together'); });
   NPush.addListener('pushNotificationActionPerformed', ({ notification }) => { const t = notification?.data?.tab; if (t) location.hash = '#' + t; });
 }
@@ -563,7 +569,7 @@ const Sheets = {
     sheet(`${head(a ? 'Change this refill' : 'Refill reminder')}<form id="f-refill" class="card" style="padding:0;border:0" data-id="${a?.id || ''}">
       ${field('rt', 'What to call it', `required maxlength="60" value="${esc(a?.title || '')}" placeholder="e.g. Refill 1 or Morning pills"`)}
       <div class="m">Please leave out the medicine's name.</div>
-      ${field('rd', 'Pick it up by', `type="date" required value="${a?.on_date || ''}"`)}
+      ${field('rd', a ? 'Pick it up by' : 'Pick it up by (tap to choose the day)', `type="date" required value="${a?.on_date || ''}"`)}
       <div class="field"><label>How long does each refill last?</label><div class="chips" role="group" aria-label="How long each refill lasts">${[[30, '30 days'], [60, '60 days'], [90, '90 days'], ['', 'Other']].map(([v, l]) => `<button type="button" data-lasts="${v}" aria-pressed="${v === '' ? other : v === n}">${l}</button>`).join('')}</div>
         <input id="rn" type="number" inputmode="numeric" min="1" max="365" step="1" required aria-label="Number of days" value="${n}"${other ? '' : ' hidden'}></div>
       <div class="field"><label for="rw">Who picks it up</label><select id="rw"><option value="">Nobody yet, ask the circle</option>${[me(), ...others()].map(m => `<option value="${m.user_id}"${m.user_id === who ? ' selected' : ''}>${m.user_id === S.uid ? 'Me' : esc(m.display_name)}</option>`).join('')}</select></div>

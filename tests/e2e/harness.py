@@ -20,7 +20,7 @@ window.Capacitor = {isNativePlatform: () => true, getPlatform: () => window.__pl
     if (k === 'App.exitApp') { __native.exited = true; return {}; }
     if (k === 'PushNotifications.checkPermissions') return {receive: __native.pushPerm};
     if (k === 'PushNotifications.requestPermissions') { __native.pushPerm = __native.pushAnswer; return {receive: __native.pushPerm}; }
-    if (k === 'PushNotifications.register') { setTimeout(() => (__native.ls['PushNotifications.registration'] || []).forEach(f => f({value: 'fcm-token-1'})), 10); return {}; }
+    if (k === 'PushNotifications.register') { if (window.__pushFails) { setTimeout(() => (__native.ls['PushNotifications.registrationError'] || []).forEach(f => f({error: 'no entitlement'})), 10); return {}; } setTimeout(() => (__native.ls['PushNotifications.registration'] || []).forEach(f => f({value: 'fcm-token-1'})), 10); return {}; }
     if (k === 'PushNotifications.unregister') { __native.unregistered = true; return {}; }
     throw new Error('Unhandled native call ' + k);
   },

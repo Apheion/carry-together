@@ -290,6 +290,12 @@ async def t_refills(pw, br):
     check('refill: missed ones ask once, not twice', 'Refills not picked up yet' in t and 'Did these happen?' not in t, t)
     await j.page.click('.warm [data-a=take]'); await j.toast(); check('refill: a helper can claim a missed one', ask(await j.db_state(), id='r2')['taken_by'] == 'jen'); await j.close()
 
+async def t_push_fails(pw, br):
+    a = App(pw, br, me='dana', db=family(), native=True); a.extra_js = "window.__pushFails = true;"; await a.open(); p = a.page
+    await p.click('[data-a=pushon]'); await p.wait_for_function("document.querySelector('#toast').textContent.includes(\"couldn't be turned on\")")
+    await p.click('[data-a=settings]'); t = await a.text('#sheet')
+    check('push: a phone that fails to register shows Off, not On', 'wait for a text' in t and await p.locator('#sheet [data-a=pushoff]').count() == 0, t); await a.close()
+
 async def t_tour(pw, br):
     """Welcome screens: once per person, off for good however they're closed, back on request."""
     saved = "window.__calls.filter(c => c[1] == 'updateUser').length"
@@ -737,7 +743,7 @@ async def main():
     async with async_playwright() as pw:
         br = await pw.chromium.launch(executable_path=CHROME)
         tests = [lambda: t_reviewer(pw, br), lambda: t_drafts(pw, br), lambda: t_sign_in(pw, br, False), lambda: t_sign_in(pw, br, True), lambda: t_join_by_paste(pw, br),
-                 lambda: t_caregiver(pw, br), lambda: t_week(pw, br), lambda: t_refills(pw, br), lambda: t_organizers(pw, br), lambda: t_tour(pw, br), lambda: t_refresh(pw, br), lambda: t_sibling_pays(pw, br, False), lambda: t_sibling_pays(pw, br, True),
+                 lambda: t_caregiver(pw, br), lambda: t_week(pw, br), lambda: t_refills(pw, br), lambda: t_push_fails(pw, br), lambda: t_organizers(pw, br), lambda: t_tour(pw, br), lambda: t_refresh(pw, br), lambda: t_sibling_pays(pw, br, False), lambda: t_sibling_pays(pw, br, True),
                  lambda: t_claim(pw, br), lambda: t_android_extras(pw, br), lambda: t_stuck(pw, br), lambda: t_dates(pw, br), lambda: t_layout(pw, br), lambda: t_self_contained(pw, br), lambda: t_keyboard(pw, br), lambda: t_cost_split(pw, br), lambda: t_doses(pw, br), lambda: t_push(pw, br), lambda: t_former(pw, br), lambda: t_delete_account(pw, br)]
         for t in tests:
             try: await t()
